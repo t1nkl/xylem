@@ -96,7 +96,8 @@ nonisolated enum ModelPricingCatalog {
     /// for a model that so far fell back to a family member WITH a threshold
     /// (its messages were classified with the fallback's). Per-file caches
     /// keep tokens per class (model, fast, long prompt), so this forces one
-    /// full re-parse.
+    /// full re-parse. Transcripts that are gone can't be re-parsed: their
+    /// usage history (UsageHistory.swift) keeps the old classification.
     static let classificationVersion = 1
 
     /// Keyed by model ID prefix; the longest matching key wins, so

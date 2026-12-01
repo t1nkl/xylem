@@ -217,6 +217,7 @@ private struct FilesSettingsView: View {
 private struct UpdatesPrivacySettingsView: View {
     @Bindable var updater: AppUpdater
     @AppStorage(AppSettings.Keys.sendCrashReports) private var sendCrashReports: Bool = true
+    @AppStorage(AppSettings.Keys.refreshUsageInBackground) private var refreshUsage: Bool = true
 
     var body: some View {
         Form {
@@ -224,6 +225,12 @@ private struct UpdatesPrivacySettingsView: View {
                 Toggle("Check for updates automatically", isOn: $updater.automaticallyChecks)
                     .disabled(!updater.isRunning)
                 Text("New versions download in the background and install when you quit Xylem.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Usage") {
+                Toggle("Refresh usage in the background", isOn: $refreshUsage)
+                Text("Once a day, at low priority, so every transcript is counted before Claude Code deletes it (after 30 days by default).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

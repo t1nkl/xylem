@@ -9,9 +9,9 @@
 //  that runs.
 //
 //  The cache file holds every range, read once off the main actor into
-//  `entries`; switching ranges after that is a dictionary lookup. Saves
-//  write the in-memory copy back (off-main too) and drop keys from older
-//  tariff tables.
+//  `entries`; switching ranges after that is a dictionary lookup. Each scan
+//  saves its numbers (off-main too, keys of older tariff tables dropped) in
+//  `scanAndSave`, which the daily background refresh uses as well.
 //
 
 import Foundation
@@ -54,22 +54,11 @@ final class UsageDashboardViewModel {
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
-        let fresh = await aggregator.aggregateAll()
-        let now = Date()
-        // Only current keys: entries priced with an older tariff table are
-        // dropped instead of piling up in the file.
-        var all: [String: UsageCacheEntry] = [:]
-        for (range, dataset) in fresh {
-            let key = UsageCache.rangeKey(range)
-            all[key] = UsageCacheEntry(range: key, dataset: dataset, updatedAt: now)
-        }
+        let all = await Self.scanAndSave(aggregator: UncheckedSendable(aggregator), cache: UncheckedSendable(cache))
         entries = all
         // The range may have changed while scanning; show whichever is
         // selected now.
         if let entry = all[UsageCache.rangeKey(range)] { show(entry) }
-        // Awaited before clearing `isRefreshing` so two saves can never
-        // land out of order (refresh is not re-entrant).
-        await Self.saveAll(all, to: UncheckedSendable(cache))
         isRefreshing = false
     }
 
@@ -88,6 +77,37 @@ final class UsageDashboardViewModel {
             // one when it finishes.
             if !isRefreshing { await refresh() }
         }
+    }
+
+    /// Scans every range and saves the numbers, off the main actor. The
+    /// dashboard and the daily background refresh (UsageBackgroundRefresh)
+    /// both come through here, one at a time: overlapping scans could each
+    /// save a usage history that misses what the other moved into it, and
+    /// an older scan's save could land after a newer one's.
+    @concurrent nonisolated
+    static func scanAndSave(
+        aggregator: UncheckedSendable<UsageAggregating>,
+        cache: UncheckedSendable<UsageCacheStoring>
+    ) async -> [String: UsageCacheEntry] {
+        await UsageScanGate.shared.run {
+            let all = entries(from: await aggregator.value.aggregateAll(), at: Date())
+            try? cache.value.saveAll(all.values.sorted { $0.range < $1.range })
+            return all
+        }
+    }
+
+    /// One cache entry per range. Only current keys: entries priced with an
+    /// older tariff table are dropped instead of piling up in the file.
+    nonisolated static func entries(
+        from fresh: [UsageDateRange: UsageDataset],
+        at now: Date
+    ) -> [String: UsageCacheEntry] {
+        var all: [String: UsageCacheEntry] = [:]
+        for (range, dataset) in fresh {
+            let key = UsageCache.rangeKey(range)
+            all[key] = UsageCacheEntry(range: key, dataset: dataset, updatedAt: now)
+        }
+        return all
     }
 
     // MARK: - Private
@@ -121,13 +141,5 @@ final class UsageDashboardViewModel {
             cache.value.loadAll().map { ($0.range, $0) },
             uniquingKeysWith: { _, last in last }
         )
-    }
-
-    @concurrent nonisolated
-    private static func saveAll(
-        _ entries: [String: UsageCacheEntry],
-        to cache: UncheckedSendable<UsageCacheStoring>
-    ) async {
-        try? cache.value.saveAll(entries.values.sorted { $0.range < $1.range })
     }
 }

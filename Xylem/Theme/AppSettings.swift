@@ -34,6 +34,7 @@ enum AppSettings {
         static let notifyWhenClaudeWaits = "notifyWhenClaudeWaits"
         static let confirmQuitWhileClaudeWorks = "confirmQuitWhileClaudeWorks"
         static let sendCrashReports = "sendCrashReports"
+        static let refreshUsageInBackground = "refreshUsageInBackground"   // UsageBackgroundRefresh
         static let claudeBinaryPath = "claudeBinaryPath"
         static let terminalFontFamily = "terminalFontFamily"
         static let terminalFontSize = "terminalFontSize"
@@ -54,6 +55,7 @@ enum AppSettings {
         Keys.notifyWhenClaudeWaits: true,
         Keys.confirmQuitWhileClaudeWorks: true,
         Keys.sendCrashReports: true,
+        Keys.refreshUsageInBackground: true,
         Keys.claudeBinaryPath: "claude",
         Keys.terminalFontFamily: defaultTerminalFontFamily,
         Keys.terminalFontSize: 12.0,

@@ -40,7 +40,8 @@ struct UsageHelpPopover: View {
     static let sections: [HelpSection] = [
         HelpSection(title: "Where the numbers come from", points: [
             "Claude Code's transcripts in ~/.claude/projects (or CLAUDE_CONFIG_DIR), read on this Mac only. The numbers are never sent anywhere.",
-            "Every session counts, including ones run outside Xylem."
+            "Every session counts, including ones run outside Xylem.",
+            "Claude Code deletes transcripts after 30 days by default (its cleanupPeriodDays setting). Xylem keeps a small summary of each one it has counted, so they stay in All Time after the file is gone."
         ]),
         HelpSection(title: "Cost is an estimate", points: [
             "Each reply is priced at its model's API list price: input, output, cache reads and cache writes (5-minute writes at 1.25x the input price, 1-hour at 2x). Fast mode costs 2x, and long prompts cost more on models with a long-prompt rate.",
@@ -58,7 +59,8 @@ struct UsageHelpPopover: View {
             "Last 7 Days is today and the 6 days before (Last 30 Days: 29), in your Mac's time zone. Only the days in the range count."
         ]),
         HelpSection(title: "Updates", points: [
-            "Saved numbers show at once and refresh in the background when the dashboard opens or you click Refresh. Only new transcript lines are read."
+            "Saved numbers show at once and refresh in the background when the dashboard opens or you click Refresh. Only new transcript lines are read.",
+            "While Xylem runs they also refresh once a day at low priority, so transcripts are counted before Claude Code deletes them (Settings → Updates & Privacy)."
         ])
     ]
 

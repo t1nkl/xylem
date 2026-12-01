@@ -27,6 +27,7 @@ struct UsageDashboardViewModelTests {
         func saveAll(_ entries: [UsageCacheEntry]) throws {
             savedSnapshots.append(entries)
         }
+        func lastSavedAt() -> Date? { nil }
     }
 
     /// Returns `sessions` for every range, distinct per range so a test can

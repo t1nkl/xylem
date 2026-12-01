@@ -25,6 +25,8 @@ nonisolated protocol UsageCacheStoring {
     func loadAll() -> [UsageCacheEntry]
     /// Replaces the file with exactly `entries`.
     func saveAll(_ entries: [UsageCacheEntry]) throws
+    /// When the numbers were last saved (= the last scan); nil if never.
+    func lastSavedAt() -> Date?
 }
 
 nonisolated struct UsageCache: UsageCacheStoring {
@@ -53,6 +55,11 @@ nonisolated struct UsageCache: UsageCacheStoring {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(entries)
         try data.write(to: cacheURL, options: .atomic)
+    }
+
+    /// The file's modification date: a stat, nothing is decoded.
+    func lastSavedAt() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: cacheURL.path))?[.modificationDate] as? Date
     }
 
     /// The pricing version is part of the key, so a dataset computed with old

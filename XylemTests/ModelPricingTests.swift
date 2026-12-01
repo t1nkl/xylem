@@ -97,7 +97,7 @@ struct ModelPricingTests {
             )
         }
         let dataset = UsageAggregator.combine(
-            files: [file("claude-opus-5-5", path: "a"), file("claude-opus-6", path: "b")],
+            files: [file("claude-opus-5-5", path: "a").record, file("claude-opus-6", path: "b").record],
             cutoff: nil
         )
         // claude-opus-6 falls back to Opus 5.5's $4 input rate.

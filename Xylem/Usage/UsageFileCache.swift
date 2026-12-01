@@ -4,8 +4,8 @@
 //
 //  Per-file aggregate cache that lets UsageAggregator skip jsonl files that
 //  haven't changed since the last scan, and read only the appended part of
-//  those that grew. Keyed by absolute path so projects that are renamed or
-//  disappear simply fall out of the cache naturally.
+//  those that grew. Keyed by absolute path; a file that disappears leaves
+//  the cache and its usage moves to the history (UsageHistory.swift).
 //
 //  Freshness is decided by a `FileStamp` (size + mtime seconds + mtime
 //  nanoseconds + inode straight from `stat`), stored as plain integers.
@@ -161,17 +161,22 @@ nonisolated struct FileUsageAggregate: Codable, Hashable {
 
     var hasUsage: Bool { !buckets.isEmpty }
 
-    /// A subagent transcript (`.../<session>/subagents/agent-*.jsonl`), not
-    /// a session's own. Derived from the path, so the cached shape is the
-    /// same for both kinds.
-    var isSubagent: Bool {
-        (path as NSString).deletingLastPathComponent.hasSuffix("/" + UsageAggregator.subagentsDirectoryName)
+    /// What the dashboard counts from this file; also what is kept in the
+    /// history once the file is gone.
+    var record: UsageRecord {
+        UsageRecord(path: path, sessionID: sessionID, projectPath: projectPath,
+                    model: model, firstDate: firstDate, buckets: buckets)
     }
+
+    var isSubagent: Bool { UsageRecord.isSubagent(path: path) }
 }
 
 nonisolated protocol UsageFileCaching {
     func load() -> [String: FileUsageAggregate]
     func save(_ entries: [String: FileUsageAggregate]) throws
+    /// Usage of files that are gone (UsageHistory.swift).
+    func loadHistory() -> UsageHistoryLoad
+    func saveHistory(_ records: [String: UsageRecord]) throws
 }
 
 nonisolated struct UsageFileCache: UsageFileCaching {
@@ -180,15 +185,33 @@ nonisolated struct UsageFileCache: UsageFileCaching {
     /// pricing class and the resume position instead of money. Subagent
     /// files did not need a 4: they only add an optional field, so the
     /// main-transcript entries of a v3 file stay valid and only the
-    /// subagent files are read cold once.
+    /// subagent files are read cold once. A bump also drops the usage of
+    /// files deleted since the last scan (they are not in the cache any
+    /// more to be moved to the history).
     static let formatVersion = 3
 
     let cacheURL: URL
+    /// `~/.xylem/usage-history.lzfse`; beside a custom `cacheURL`
+    /// (`<cache>.history`), so tests never touch the real one.
+    let historyURL: URL
 
     init(cacheURL: URL? = nil) {
-        self.cacheURL = cacheURL
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appending(path: ".xylem/usage-files-cache.json")
+        if let cacheURL {
+            self.cacheURL = cacheURL
+            self.historyURL = cacheURL.appendingPathExtension("history")
+        } else {
+            let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".xylem")
+            self.cacheURL = folder.appending(path: "usage-files-cache.json")
+            self.historyURL = folder.appending(path: "usage-history.lzfse")
+        }
+    }
+
+    func loadHistory() -> UsageHistoryLoad {
+        UsageHistoryCodec.load(from: historyURL)
+    }
+
+    func saveHistory(_ records: [String: UsageRecord]) throws {
+        try UsageHistoryCodec.save(records, to: historyURL)
     }
 
     private struct Envelope: Codable {

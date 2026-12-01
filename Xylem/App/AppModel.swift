@@ -10,6 +10,7 @@
 //      visible;
 //    · the Claude state loop (hook events, 1 s), which keeps running while
 //      the window is hidden: that is when "Claude is waiting" matters;
+//    · the daily background usage scan (UsageBackgroundRefresh);
 //    · reacting to the active tab / directory changing;
 //    · actions on the active session (screenshot, attachments, model).
 //
@@ -39,6 +40,8 @@ final class AppModel {
     let promptHistory: PromptHistoryViewModel
     /// The Files / Changes drawer over the terminal; works only while open.
     let drawer = ProjectDrawerModel(isWindowVisible: { AppModel.isAnyWindowVisible })
+    /// Usage scanned about once a day without the dashboard.
+    @ObservationIgnored private let usageRefresh: UsageBackgroundRefresh
 
     /// Where the configured `claude` is (ClaudeBinaryLocator). Looked up at
     /// launch, when Settings → Binary path changes and when the Doctor opens
@@ -71,6 +74,11 @@ final class AppModel {
         self.attentionNotifier = notifier
         self.claudeStates = ClaudeTabStateTracker(notifier: notifier)
         self.promptHistory = PromptHistoryViewModel()
+        let usageKey = AppSettings.Keys.refreshUsageInBackground
+        self.usageRefresh = UsageBackgroundRefresh(
+            identifier: (Bundle.main.bundleIdentifier ?? "com.t1nkl.Xylem") + ".usage-refresh",
+            isEnabled: { UserDefaults.standard.bool(forKey: usageKey) }
+        )
         claudeStates.onBindingChange = { [weak tabs] in tabs?.sessionBindingChanged() }
         notifier.onOpenTab = { [weak self] id in self?.selectTab(id) }
     }
@@ -118,6 +126,7 @@ final class AppModel {
         refreshDoctor()
         observeBinarySetting()
         sessionList.reload()
+        usageRefresh.start()
         Task { [weak self] in await self?.claudeStatus.refresh() }
         pollTask = Task { [weak self] in
             var tick = 0

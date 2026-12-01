@@ -22,6 +22,10 @@
 //  costs come from the current tariff table every time and a tariff change
 //  never forces a re-read.
 //
+//  A file that disappears (Claude Code deletes transcripts after
+//  `cleanupPeriodDays`) keeps counting from the history
+//  (UsageHistory.swift).
+//
 //  Only lines containing the bytes `"usage"` are handed to
 //  JSONSerialization: most of a transcript is prompts, tool results and
 //  attachments that never carry usage.
@@ -49,6 +53,8 @@ nonisolated struct UsageAggregator: UsageAggregating {
         self.fileCache = fileCache
     }
 
+    /// The app scans through `UsageDashboardViewModel.scanAndSave`, which
+    /// runs one scan at a time.
     func aggregateAll() async -> [UsageDateRange: UsageDataset] {
         await Self.scan(root: projectsDirectory, cache: UncheckedSendable(fileCache))
     }
@@ -63,7 +69,10 @@ nonisolated struct UsageAggregator: UsageAggregating {
         root: URL,
         cache: UncheckedSendable<UsageFileCaching>
     ) async -> [UsageDateRange: UsageDataset] {
-        let files = parseAll(in: root, cache: cache.value)
+        // A fixed order: costs are Doubles, and summing the same records in
+        // another order (history comes from a dictionary) changes the last
+        // bits, so equal usage would not give an equal dataset.
+        let files = parseAll(in: root, cache: cache.value).sorted { $0.path < $1.path }
         var result: [UsageDateRange: UsageDataset] = [:]
         for range in UsageDateRange.allCases {
             result[range] = combine(files: files, cutoff: range.cutoff)
@@ -77,33 +86,49 @@ nonisolated struct UsageAggregator: UsageAggregating {
     /// transcripts.
     static let subagentsDirectoryName = "subagents"
 
-    private static func parseAll(in projectsDirectory: URL, cache: UsageFileCaching) -> [FileUsageAggregate] {
+    private static func parseAll(in projectsDirectory: URL, cache: UsageFileCaching) -> [UsageRecord] {
         let fm = FileManager.default
+        let historyLoad = cache.loadHistory()
         guard let projectFolders = try? fm.contentsOfDirectory(
             at: projectsDirectory,
             includingPropertiesForKeys: [.isDirectoryKey]
-        ) else { return [] }
+        ) else {
+            // No transcripts folder (yet, or any more): the history still
+            // counts, and nothing is moved.
+            if case let .loaded(history) = historyLoad { return Array(history.values) }
+            return []
+        }
 
         var cached = cache.load()
         var seen = Set<String>()
-        var output: [FileUsageAggregate] = []
+        /// `UsageRecord.historyKey` of every file on disk.
+        var seenKeys = Set<String>()
+        var output: [UsageRecord] = []
         var changed = false
+        var history: [String: UsageRecord]?
+        if case let .loaded(records) = historyLoad { history = records }
+        var historyChanged = false
 
         func visit(_ file: URL, sessionID: String, projectPath: String, isSubagent: Bool) {
             let path = file.path
             seen.insert(path)
+            let key = UsageRecord.historyKey(forPath: path)
+            seenKeys.insert(key)
+            // On disk again (also under a moved projects folder): counted
+            // from the file, never twice.
+            if history?.removeValue(forKey: key) != nil { historyChanged = true }
             switch refresh(file, existing: cached[path], sessionID: sessionID,
                            projectPath: projectPath, isSubagent: isSubagent) {
             case .missing:
                 return
             case let .current(entry):
-                if entry.hasUsage { output.append(entry) }
+                if entry.hasUsage { output.append(entry.record) }
             case let .read(entry):
                 // Files without usage are cached too, so they are not read
                 // again until they change.
                 cached[path] = entry
                 changed = true
-                if entry.hasUsage { output.append(entry) }
+                if entry.hasUsage { output.append(entry.record) }
             }
         }
 
@@ -144,13 +169,51 @@ nonisolated struct UsageAggregator: UsageAggregating {
             }
         }
 
-        // Drop entries whose files no longer exist so the cache doesn't grow
-        // forever.
-        for path in cached.keys where !seen.contains(path) {
+        // Files that are gone leave the cache; their usage moves to the
+        // history. With an unreadable history they stay cached and keep
+        // counting from there, so nothing is lost.
+        // A file whose path changed but which is still on disk (the
+        // projects folder moved behind a symlink) is not moved: it is
+        // counted under its new path.
+        var moved: [String: FileUsageAggregate] = [:]
+        for (path, entry) in cached where !seen.contains(path) {
+            guard history != nil else {
+                if entry.hasUsage { output.append(entry.record) }
+                continue
+            }
+            let key = UsageRecord.historyKey(forPath: path)
+            if entry.hasUsage && !seenKeys.contains(key) {
+                history?[key] = entry.record
+                historyChanged = true
+                moved[path] = entry
+            }
             cached.removeValue(forKey: path)
             changed = true
         }
 
+        if let history {
+            // History first: a crash between the two saves leaves the entry
+            // in both files, and the next scan moves it again (same key,
+            // same record) instead of losing it.
+            var saved = true
+            if historyChanged {
+                do { try cache.saveHistory(history) } catch { saved = false }
+            }
+            if saved {
+                output.append(contentsOf: history.values)
+            } else {
+                // Not written: the moved entries stay in the file cache and
+                // keep counting from there; the rest of the cache (read
+                // positions) is still saved.
+                for (path, entry) in moved {
+                    cached[path] = entry
+                    output.append(entry.record)
+                }
+                output.append(contentsOf: history.values.filter { record in
+                    moved[record.path] == nil
+                })
+            }
+        }
         if changed { try? cache.save(cached) }
         return output
     }
@@ -375,19 +438,28 @@ nonisolated struct UsageAggregator: UsageAggregating {
             handler(object)
         }
 
-        while let chunk = (try? handle.read(upToCount: chunkSize)) ?? nil, !chunk.isEmpty {
-            // `buffer` is always rebuilt zero-based, so offsets are indices.
-            var searchFrom = buffer.count
-            buffer.append(chunk)
-            var lineStart = 0
-            while let newlineIndex = buffer[searchFrom...].firstIndex(of: newline) {
-                consume(buffer[lineStart..<newlineIndex])
-                lineStart = newlineIndex + 1
-                searchFrom = lineStart
-            }
-            if lineStart > 0 {
-                bufferStart += UInt64(lineStart)
-                buffer = lineStart < buffer.count ? Data(buffer[lineStart...]) : Data()
+        // One pool per chunk: the reads and JSONSerialization leave
+        // autoreleased objects, and a scan is one long job with no pool of
+        // its own; without these a cold scan of ~3 GB of transcripts holds
+        // gigabytes until it ends.
+        var reading = true
+        while reading {
+            reading = autoreleasepool {
+                guard let chunk = (try? handle.read(upToCount: chunkSize)) ?? nil, !chunk.isEmpty else { return false }
+                // `buffer` is always rebuilt zero-based, so offsets are indices.
+                var searchFrom = buffer.count
+                buffer.append(chunk)
+                var lineStart = 0
+                while let newlineIndex = buffer[searchFrom...].firstIndex(of: newline) {
+                    consume(buffer[lineStart..<newlineIndex])
+                    lineStart = newlineIndex + 1
+                    searchFrom = lineStart
+                }
+                if lineStart > 0 {
+                    bufferStart += UInt64(lineStart)
+                    buffer = lineStart < buffer.count ? Data(buffer[lineStart...]) : Data()
+                }
+                return true
             }
         }
 
@@ -423,6 +495,41 @@ nonisolated struct UsageAggregator: UsageAggregating {
         let sessionID: String
     }
 
+    /// One By Model row in the making. Changed in place through the
+    /// dictionary's `default:` subscript: a copy taken out and written back
+    /// shares `sessions` with the stored value, so every insert would copy
+    /// the whole set.
+    private struct ModelTotals {
+        var sessions = Set<SessionKey>()
+        var input = 0, output = 0, cw = 0, cr = 0
+        var cost = 0.0
+        var estimated = false
+
+        mutating func add(_ session: SessionKey, input: Int, output: Int, cw: Int, cr: Int,
+                          cost: Double, estimated: Bool) {
+            sessions.insert(session)
+            self.input += input
+            self.output += output
+            self.cw += cw
+            self.cr += cr
+            self.cost += cost
+            if estimated { self.estimated = true }
+        }
+    }
+
+    /// One By Project row in the making; changed in place like ModelTotals.
+    private struct ProjectTotals {
+        var sessions = Set<SessionKey>()
+        var tokens = 0
+        var cost = 0.0
+
+        mutating func add(_ session: SessionKey, tokens: Int, cost: Double) {
+            sessions.insert(session)
+            self.tokens += tokens
+            self.cost += cost
+        }
+    }
+
     /// One session in range, summed over its transcript and its subagents.
     private struct SessionTotals {
         var tokens = 0
@@ -445,12 +552,12 @@ nonisolated struct UsageAggregator: UsageAggregating {
     /// agent under an Opus session shows up under Haiku. A session counts
     /// once in every model row it contributed to, so the rows' session
     /// counts can add up to more than the total.
-    static func combine(files: [FileUsageAggregate], cutoff: Date?) -> UsageDataset {
+    static func combine(files: [UsageRecord], cutoff: Date?) -> UsageDataset {
         var totals = UsageTotals()
-        var modelBuckets: [String: (sessions: Set<SessionKey>, input: Int, output: Int, cw: Int, cr: Int, cost: Double, estimated: Bool)] = [:]
+        var modelBuckets: [String: ModelTotals] = [:]
         // Few distinct models across thousands of buckets: ask once per id.
         var listedPrice: [String: Bool] = [:]
-        var projectBuckets: [String: (sessions: Set<SessionKey>, tokens: Int, cost: Double)] = [:]
+        var projectBuckets: [String: ProjectTotals] = [:]
         var sessions: [SessionKey: SessionTotals] = [:]
         var dayBuckets: [Date: (cost: Double, tokens: Int)] = [:]
 
@@ -498,21 +605,13 @@ nonisolated struct UsageAggregator: UsageAggregating {
 
             // The file's tokens go to the last model it used.
             let modelKey = file.model.isEmpty ? "unknown" : file.model
-            var m = modelBuckets[modelKey] ?? ([], 0, 0, 0, 0, 0, false)
-            m.sessions.insert(sessionKey)
-            m.input += sumInput
-            m.output += sumOutput
-            m.cw += sumCW
-            m.cr += sumCR
-            m.cost += sumCost
-            if estimatedCost > 0 { m.estimated = true }
-            modelBuckets[modelKey] = m
-
-            var p = projectBuckets[file.projectPath] ?? ([], 0, 0)
-            p.sessions.insert(sessionKey)
-            p.tokens += tokens
-            p.cost += sumCost
-            projectBuckets[file.projectPath] = p
+            modelBuckets[modelKey, default: ModelTotals()].add(
+                sessionKey, input: sumInput, output: sumOutput, cw: sumCW, cr: sumCR,
+                cost: sumCost, estimated: estimatedCost > 0
+            )
+            projectBuckets[file.projectPath, default: ProjectTotals()].add(
+                sessionKey, tokens: tokens, cost: sumCost
+            )
 
             var session = sessions[sessionKey] ?? SessionTotals()
             session.tokens += tokens
@@ -581,5 +680,23 @@ nonisolated struct UsageAggregator: UsageAggregating {
             bySession: bySession,
             timeline: timeline
         )
+    }
+}
+
+/// Runs one operation at a time, in the order they were asked for
+/// (`UsageDashboardViewModel.scanAndSave`).
+actor UsageScanGate {
+    static let shared = UsageScanGate()
+
+    private var last: Task<Void, Never>?
+
+    func run<T: Sendable>(_ operation: @escaping @Sendable () async -> T) async -> T {
+        let previous = last
+        let task = Task {
+            await previous?.value
+            return await operation()
+        }
+        last = Task { _ = await task.value }
+        return await task.value
     }
 }
