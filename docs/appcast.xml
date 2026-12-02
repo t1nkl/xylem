@@ -7,6 +7,18 @@
     <language>en</language>
     <!-- items: newest first -->
     <item>
+      <title>v1.3.2</title>
+      <pubDate>Wed, 02 Dec 2026 17:41:39 GMT</pubDate>
+      <sparkle:version>33</sparkle:version>
+      <sparkle:shortVersionString>1.3.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+### Improved
+- **A click in Claude's prompt moves its cursor there.** Click anywhere in the text you are typing to put the cursor there and edit it, also in Claude Code's classic mode, where clicks used to do nothing (its fullscreen mode, `/tui fullscreen`, already did this). Selecting text by dragging and double-clicking a word work as before.
+]]></description>
+      <enclosure url="https://github.com/t1nkl/xylem/releases/download/v1.3.2/Xylem-v1.3.2.dmg" type="application/octet-stream" sparkle:edSignature="kcyjmiszXyFpJh5cQhjWiCj9p3Hw0ZUNPJQG5iCNwxPmKDmiaWjBKrKhxNqRK/7V7rD2VFiBEFEArZWucioaDw==" length="10683959"/>
+    </item>
+    <item>
       <title>v1.3.1</title>
       <pubDate>Tue, 01 Dec 2026 12:07:02 GMT</pubDate>
       <sparkle:version>32</sparkle:version>
