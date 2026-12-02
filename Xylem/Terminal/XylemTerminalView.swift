@@ -3,9 +3,11 @@
 //  Xylem
 //
 //  SwiftTerm's LocalProcessTerminalView with the key handling Claude Code
-//  needs on top: Shift+Return as a newline, and Control shortcuts and
-//  Option letters that work on non-Latin layouts. Everything else (text
-//  input, IME, Option-as-Meta, copy and bracketed paste) stays SwiftTerm's.
+//  needs on top: Shift+Return as a newline, Control shortcuts and Option
+//  letters that work on non-Latin layouts, and a click in Claude's classic
+//  prompt that moves its cursor (`PromptClick`). Everything else (text
+//  input, IME, Option-as-Meta, copy, selection and bracketed paste) stays
+//  SwiftTerm's.
 //
 
 import AppKit
@@ -52,6 +54,7 @@ final class XylemTerminalView: LocalProcessTerminalView {
             return false
         }
         activityMonitor?.noteInput()
+        notePromptTyping()
         send(txt: text)
         window?.makeFirstResponder(self)
         return true
@@ -122,6 +125,157 @@ final class XylemTerminalView: LocalProcessTerminalView {
         return modifiers == .shift
     }
 
+    // MARK: - Clicks in Claude's prompt
+
+    /// Where a plain single click went down, while it may still become one.
+    private var promptClickPress: NSPoint?
+    /// The arrow keys of the last click, until the cursor is seen where they
+    /// take it. Clicks meanwhile are ignored: counted from a screen Claude
+    /// hasn't redrawn yet, their ↑ could run past the prompt's first row
+    /// into history. Typing cancels it (`notePromptTyping`).
+    private var promptClickMove: Task<Void, Never>?
+    /// When input last went to the program. A click right after it is
+    /// ignored for the same reason: the screen may not show it yet.
+    private var promptTypedAt: ContinuousClock.Instant?
+    /// How long after input a click waits for the screen to catch up.
+    private static let promptTypingQuiet: Duration = .milliseconds(150)
+
+    /// A click this far from where it went down is a drag (a selection).
+    private static let promptClickSlop: CGFloat = 4
+
+    override func mouseDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
+        promptClickPress = event.clickCount == 1 && modifiers.isEmpty
+            ? convert(event.locationInWindow, from: nil) : nil
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        guard let press = promptClickPress else { return }
+        promptClickPress = nil
+        let up = convert(event.locationInWindow, from: nil)
+        guard hypot(up.x - press.x, up.y - press.y) < Self.promptClickSlop else { return }
+        movePromptCursor(toward: press)
+    }
+
+    /// Input typed, pasted or dropped: stops a click's arrow keys (counting
+    /// on from where the input moved the cursor would pull it back) and
+    /// holds off the next click briefly.
+    func notePromptTyping() {
+        promptTypedAt = .now
+        promptClickMove?.cancel()
+        promptClickMove = nil
+    }
+
+    /// Edit > Paste and ⌘V, which SwiftTerm handles itself.
+    override func paste(_ sender: Any) {
+        notePromptTyping()
+        super.paste(sender)
+    }
+
+    /// Moves Claude Code's prompt cursor to a click with arrow keys (see
+    /// `PromptClick`). Only while the program doesn't take the mouse itself
+    /// (Claude Code's fullscreen renderer does) and the cursor and the click
+    /// are both in its prompt.
+    private func movePromptCursor(toward point: NSPoint) {
+        // The input modes first: they are read without copying the screen.
+        guard promptClickMove == nil, let input = takesPromptClicks(),
+              promptTypedAt.map({ $0.duration(to: .now) >= Self.promptTypingQuiet }) ?? true,
+              let live = terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)),
+              let screen = PromptScreen(live),
+              let shown = terminalContentSnapshot(region: .viewport)?.rows.first?.absoluteRow,
+              let liveTop = live.rows.first?.absoluteRow
+        else { return }
+        // The caret covers the character under the cursor: two cells wide
+        // on a wide character.
+        let cursorCells = screen.rows[screen.cursorRow].indices.contains(screen.cursorColumn)
+            ? max(screen.rows[screen.cursorRow][screen.cursorColumn].width, 1) : 1
+        let cellSize = CGSize(width: caretFrame.width / CGFloat(cursorCells), height: caretFrame.height)
+        guard PromptClick.cellFits(cellSize, columns: input.dimensions.cols, rows: input.dimensions.rows, in: bounds.size),
+              let shownCell = PromptClick.cell(at: CGPoint(x: point.x - bounds.minX, y: point.y - bounds.minY),
+                                               viewHeight: bounds.height, cellSize: cellSize)
+        else { return }
+        let row = PromptClick.liveRow(shownRow: shownCell.row, firstShown: shown, liveTop: liveTop)
+        let column = shownCell.column
+        guard let vertical = PromptClick.verticalSteps(in: screen, toRow: row),
+              // ↑/↓ pick from the "@" / "/" suggestions while they are open.
+              vertical == 0 || !PromptClick.suggestionsMayBeOpen(in: screen)
+        else { return }
+        let applicationCursor = input.applicationCursor
+        // Still Claude's prompt with the cursor on the clicked row: a
+        // dialog or picker that replaced it must not get the keys.
+        let inPrompt: (PromptScreen) -> Bool = { PromptClick.promptRows(in: $0)?.contains(row) == true }
+
+        promptClickMove = Task { @MainActor [weak self] in
+            defer { if !Task.isCancelled { self?.promptClickMove = nil } }
+            guard let self else { return }
+            var landed = screen
+            if vertical != 0 {
+                guard sendPromptKeys(PromptClick.arrowKeys(vertical, vertical: true, applicationCursor: applicationCursor)),
+                      // ↑/↓ keep the column only roughly (a shorter row, a
+                      // wide character), so the row's characters are
+                      // counted from where the cursor actually landed.
+                      let now = await waitForPromptCursor({ inPrompt($0) && $0.cursorRow == row })
+                else { return }
+                landed = now
+            }
+            // A placeholder of a kind `PromptClick` doesn't know is one key
+            // press too: the count overshoots, so it is counted again from
+            // where the cursor stopped, while it stays on the row.
+            for _ in 0..<3 {
+                let horizontal = PromptClick.horizontalSteps(in: landed, toColumn: column)
+                guard horizontal != 0,
+                      sendPromptKeys(PromptClick.arrowKeys(horizontal, vertical: false, applicationCursor: applicationCursor))
+                else { return }
+                let start = (landed.cursorRow, landed.cursorColumn)
+                guard let now = await waitForPromptCursor({ inPrompt($0) && ($0.cursorRow, $0.cursorColumn) != start && $0.cursorRow == row })
+                else { return }
+                landed = now
+            }
+        }
+    }
+
+    /// The input modes when clicks may become arrow keys: the program has
+    /// not turned on mouse reporting and is not on the alternate screen.
+    private func takesPromptClicks() -> TerminalInputStateSnapshot? {
+        guard let input = terminalInputStateSnapshot(),
+              input.mouseMode == .off, !input.isAlternateBuffer else { return nil }
+        return input
+    }
+
+    /// Arrow keys typed for the user, noted as input like keystrokes. False,
+    /// with nothing sent, once the move was cancelled or the program took
+    /// the mouse meanwhile (`/tui fullscreen`).
+    private func sendPromptKeys(_ keys: String) -> Bool {
+        guard !Task.isCancelled, takesPromptClicks() != nil else { return false }
+        activityMonitor?.noteInput()
+        send(txt: keys)
+        return true
+    }
+
+    /// The prompt's screen once `arrived` holds for it and the cursor stood
+    /// still for three polls in a row (Claude may redraw before it has read
+    /// every key sent), polled every 15 ms for up to 0.6 s; nil when that
+    /// doesn't happen or the move was cancelled.
+    private func waitForPromptCursor(_ arrived: (PromptScreen) -> Bool) async -> PromptScreen? {
+        var still = 0
+        var previous: (row: Int, column: Int)?
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(15))
+            if Task.isCancelled { return nil }
+            guard let now = terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)).flatMap(PromptScreen.init) else {
+                previous = nil
+                continue
+            }
+            let position = (row: now.cursorRow, column: now.cursorColumn)
+            still = previous.map { $0 == position } == true ? still + 1 : 0
+            previous = position
+            if still >= 2, arrived(now) { return now }
+        }
+        return nil
+    }
+
     // MARK: - Non-Latin layouts
 
     /// One app-local key monitor covers two cases on non-Latin layouts.
@@ -134,7 +288,10 @@ final class XylemTerminalView: LocalProcessTerminalView {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let view = event.window?.firstResponder as? XylemTerminalView else { return event }
-            if typesIntoTerminal(event) { view.activityMonitor?.noteInput() }
+            if typesIntoTerminal(event) {
+                view.activityMonitor?.noteInput()
+                view.notePromptTyping()
+            }
             if let text = optionComposedText(for: event, optionAsMeta: view.optionAsMetaKey) {
                 // Plain text in both keyboard modes. Not `insertText`: in kitty
                 // mode it would encode the letter against SwiftTerm's pending

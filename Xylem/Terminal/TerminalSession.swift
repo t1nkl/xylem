@@ -251,6 +251,7 @@ final class TerminalSession: Identifiable {
     /// `send(source:data:)`, see XylemTerminalView).
     func send(text: String) {
         activity.noteInput()
+        (terminalView as? XylemTerminalView)?.notePromptTyping()
         terminalView.send(txt: text)
     }
 
