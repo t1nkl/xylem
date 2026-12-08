@@ -240,7 +240,8 @@ final class ClaudeTabStateTracker {
                     event: event,
                     activity: session.activity.snapshot(),
                     now: now,
-                    interrupted: interruptedTurn[tab.id] == event.time
+                    interrupted: interruptedTurn[tab.id] == event.time,
+                    previous: old
                 )
                 // A turn seen to stop without a hook stays stopped.
                 if event.startsWork, resolved == .idle { interruptedTurn[tab.id] = event.time }
@@ -397,8 +398,12 @@ final class ClaudeTabStateTracker {
     private func announceIfNeeded(_ tab: TerminalTab, state: ClaudeTabState?, event: ClaudeTabEvent?,
                                   attention: Bool, seen: Bool, now: Date) {
         var memory = announcements[tab.id] ?? AttentionAnnouncements()
+        // A resize or scrolling drops the redraw that would show `/goal`
+        // still going on after a Stop: nothing is decided until it can be
+        // told apart.
+        let redrawHidden = tab.session?.activity.snapshot().redrawMayBeHidden(now: now) == true
         // Watched landing: the Stop held (not `/goal` going on) while on screen.
-        if seen, state == .finished, let event,
+        if seen, !redrawHidden, state == .finished, let event,
            now.timeIntervalSince(event.time) >= Self.announceDelay + ClaudeTabState.afterEventMargin {
             memory.watched(event)
             announcements[tab.id] = memory
@@ -416,9 +421,7 @@ final class ClaudeTabStateTracker {
         let since = attentionSince[tab.id] ?? now
         attentionSince[tab.id] = since
         guard now.timeIntervalSince(since) >= Self.announceDelay else { return }
-        // A resize drops the redraw that would show `/goal` still going on:
-        // wait until it can be told apart.
-        if tab.session?.activity.snapshot().wasResized(now: now) == true { return }
+        if redrawHidden { return }
         let prompts = leavesPromptMarkers.contains(tab.id) ? lastPromptAt[tab.id] : nil
         guard memory.allows(state, event: event, lastPromptAt: prompts) else { return }
         memory.record(event)

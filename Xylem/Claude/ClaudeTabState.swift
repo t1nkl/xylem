@@ -22,7 +22,9 @@
 //  "needs input" ends when the user answers in that tab (keyboard input) or the
 //  next hook event arrives. A question dialog (AskUserQuestion) arrives as a
 //  permission prompt too. A turn an API error ended (StopFailure, sent
-//  instead of Stop) is "failed" until the next event.
+//  instead of Stop) is "failed" until the next event. Output right after
+//  typing, a resize or a wheel report (Claude Code's fullscreen renderer
+//  redraws on each) is not counted (TerminalActivityMonitor).
 //
 //  Everything here is pure; the view model feeds it times and events.
 //
@@ -132,8 +134,9 @@ nonisolated struct ClaudeTabEvent: Equatable, Sendable {
 nonisolated struct TerminalActivitySnapshot: Equatable, Sendable {
     /// Last bytes the user (or Xylem on their behalf) sent to the shell.
     var lastInput: Date?
-    /// Recent output batches that did not follow input (typing echo is
-    /// not Claude working), oldest first.
+    /// Recent output batches that did not follow input, a resize or a
+    /// wheel report (typing echo and redraws are not Claude working),
+    /// oldest first.
     var outputTimes: [Date] = []
     /// What Claude was last told by focus reporting (true when it never
     /// asked for reports). Recorded so focus reports never count as input.
@@ -141,6 +144,8 @@ nonisolated struct TerminalActivitySnapshot: Equatable, Sendable {
     var focusChangedAt: Date?
     /// Last terminal size change: its redraw is dropped from `outputTimes`.
     var lastResize: Date?
+    /// Last wheel report sent to the program: its redraw is dropped too.
+    var lastScroll: Date?
 
     /// Input recent enough that output may have been dropped as its echo.
     func isTyping(now: Date) -> Bool {
@@ -153,6 +158,17 @@ nonisolated struct TerminalActivitySnapshot: Equatable, Sendable {
     func wasResized(now: Date) -> Bool {
         guard let resize = lastResize else { return false }
         return now.timeIntervalSince(resize) < TerminalActivityMonitor.resizeWindow + ClaudeTabState.streamWindow
+    }
+
+    /// Scrolling recent enough that its dropped redraw may hide the spinner.
+    func wasScrolled(now: Date) -> Bool {
+        guard let scroll = lastScroll else { return false }
+        return now.timeIntervalSince(scroll) < TerminalActivityMonitor.scrollWindow + ClaudeTabState.streamWindow
+    }
+
+    /// A resize or scrolling may have hidden the spinner just now.
+    func redrawMayBeHidden(now: Date) -> Bool {
+        wasResized(now: now) || wasScrolled(now: now)
     }
 
     /// Claude's spinner: steady output, not a one-off redraw.
@@ -216,23 +232,33 @@ nonisolated enum ClaudeTabState: Equatable, Sendable {
 
     /// `interrupted`: this event's turn was already seen to stop without
     /// a hook (Esc) - it stays idle even after the tab loses focus.
+    /// `previous`: the state the last resolve gave.
     static func resolve(
         event: ClaudeTabEvent,
         activity: TerminalActivitySnapshot,
         now: Date,
-        interrupted: Bool = false
+        interrupted: Bool = false,
+        previous: ClaudeTabState? = nil
     ) -> ClaudeTabState {
+        // Where only the spinner tells working from done (after a Stop:
+        // `/goal` going on; after an answer: the tool running), a resize or
+        // scrolling may hide it: a working tab stays working until that can
+        // be told apart.
+        let spinnerMayBeHidden = previous == .working && activity.redrawMayBeHidden(now: now)
         switch event.kind {
         case .sessionStart:
-            return activity.isStreaming(now: now, after: event.time) ? .working : .idle
+            return activity.isStreaming(now: now, after: event.time) || spinnerMayBeHidden ? .working : .idle
         case .sessionEnd(let reason):
             return reason == "clear" || reason == "resume" ? .idle : .notRunning
         case .promptSubmitted, .toolActivity:
             if interrupted { return .idle }
             if now.timeIntervalSince(event.time) < promptGrace { return .working }
-            // Typing mid-turn: its echo window hides the spinner, so the
-            // silence proves nothing (Esc still shows a moment later).
-            if activity.isTyping(now: now) || activity.wasResized(now: now) { return .working }
+            // Typing, a resize or scrolling mid-turn: their windows hide the
+            // spinner, so the silence proves nothing (Esc still shows a
+            // moment later).
+            if activity.isTyping(now: now) || activity.redrawMayBeHidden(now: now) {
+                return .working
+            }
             // Silence mid-turn: interrupted with Esc.
             return activity.isStreaming(now: now) ? .working : .idle
         case .idlePrompt:
@@ -242,16 +268,17 @@ nonisolated enum ClaudeTabState: Equatable, Sendable {
         case .stop:
             // `/goal` evaluating or continuing: the spinner is on.
             let after = event.time.addingTimeInterval(afterEventMargin)
-            return activity.isStreaming(now: now, after: after) ? .working : .finished
+            return activity.isStreaming(now: now, after: after) || spinnerMayBeHidden ? .working : .finished
         case .stopFailure(let error, let message):
             // Like Stop: a turn that goes on (a retry) shows the spinner.
             let after = event.time.addingTimeInterval(afterEventMargin)
-            return activity.isStreaming(now: now, after: after) ? .working : .failed(error: error, message: message)
+            return activity.isStreaming(now: now, after: after) || spinnerMayBeHidden
+                ? .working : .failed(error: error, message: message)
         case .needsInput(let message):
             if let input = activity.lastInput, input > event.time {
                 // Answered in the tab: running again, or denied and idle.
                 if activity.isTyping(now: now) { return .working }
-                return activity.isStreaming(now: now) ? .working : .idle
+                return activity.isStreaming(now: now) || spinnerMayBeHidden ? .working : .idle
             }
             return .needsInput(message: message)
         case .other:

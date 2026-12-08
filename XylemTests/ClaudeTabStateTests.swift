@@ -204,6 +204,98 @@ struct ClaudeTabStateResolveTests {
         #expect(monitor.snapshot().outputTimes == [at(11.2)])
     }
 
+    /// Fullscreen Claude Code redraws on every wheel report (measured: 14-17
+    /// batches in 2 s of scrolling a long conversation); scrolling an idle
+    /// tab is not Claude working.
+    @Test func redrawAfterScrollingIsNotOutput() {
+        let monitor = TerminalActivityMonitor()
+        let wheelUp = Array("\u{1B}[<64;40;10M".utf8)[...]
+        let wheelDown = Array("\u{1B}[<65;40;10M".utf8)[...]
+        for i in 0..<20 {
+            monitor.noteSent(i % 2 == 0 ? wheelUp : wheelDown, at: at(10 + Double(i) * 0.1))
+            monitor.noteOutput(at: at(10.05 + Double(i) * 0.1))
+        }
+        #expect(monitor.snapshot().outputTimes.isEmpty)
+        #expect(monitor.snapshot().lastInput == nil)
+        // A Stop at 5: scrolling never turns "finished" back into working.
+        #expect(ClaudeTabState.resolve(event: event(.stop, at: 5), activity: monitor.snapshot(), now: at(12)) == .finished)
+        // Output once the scrolling has stopped counts again.
+        monitor.noteOutput(at: at(13.1))
+        #expect(monitor.snapshot().outputTimes == [at(13.1)])
+    }
+
+    /// `/goal` goes on after a Stop with the spinner on; scrolling hides it,
+    /// so a working tab stays working until the redraw window has passed -
+    /// while a finished tab stays finished when scrolled.
+    @Test func scrollingAfterAStopKeepsTheLastAnswer() {
+        let monitor = TerminalActivityMonitor()
+        let stop = event(.stop, at: 10)
+        let wheel = Array("\u{1B}[<64;40;10M".utf8)[...]
+        for i in 0..<30 { monitor.noteOutput(at: at(10 + Double(i) * 0.1)) }
+        #expect(ClaudeTabState.resolve(event: stop, activity: monitor.snapshot(), now: at(13)) == .working)
+        for i in 0..<20 {
+            monitor.noteSent(wheel, at: at(13 + Double(i) * 0.1))
+            monitor.noteOutput(at: at(13.05 + Double(i) * 0.1))
+        }
+        let snapshot = monitor.snapshot()
+        #expect(ClaudeTabState.resolve(event: stop, activity: snapshot, now: at(15), previous: .working) == .working)
+        #expect(ClaudeTabState.resolve(event: stop, activity: snapshot, now: at(15), previous: .finished) == .finished)
+        // Once the window has passed, the silence is the end.
+        #expect(ClaudeTabState.resolve(event: stop, activity: snapshot, now: at(17.5), previous: .working) == .finished)
+        let failure = event(.stopFailure(error: "rate_limit", message: nil), at: 10)
+        #expect(ClaudeTabState.resolve(event: failure, activity: snapshot, now: at(15), previous: .working) == .working)
+        // A permission answered before the scrolling: the tool runs on.
+        monitor.noteInput(at: at(11))
+        let answered = event(.needsInput(message: "m"), at: 10.5)
+        #expect(ClaudeTabState.resolve(event: answered, activity: monitor.snapshot(), now: at(15), previous: .working) == .working)
+        #expect(ClaudeTabState.resolve(event: answered, activity: monitor.snapshot(), now: at(15), previous: .idle) == .idle)
+        #expect(ClaudeTabState.resolve(event: event(.sessionStart(source: "clear"), at: 10), activity: monitor.snapshot(), now: at(15), previous: .working) == .working)
+    }
+
+    /// Scrolling mid-turn drops the spinner's redraw for a moment; that
+    /// silence must not read as Esc.
+    @Test func scrollingMidTurnKeepsTheTabWorking() {
+        let monitor = TerminalActivityMonitor()
+        for i in 0..<20 { monitor.noteOutput(at: at(20 + Double(i) * 0.1)) }
+        for i in 0..<10 { monitor.noteSent(Array("\u{1B}[<64;40;10M".utf8)[...], at: at(22 + Double(i) * 0.1)) }
+        for i in 0..<15 { monitor.noteOutput(at: at(22 + Double(i) * 0.1)) }
+        let turn = event(.toolActivity, at: 10)
+        #expect(ClaudeTabState.resolve(event: turn, activity: monitor.snapshot(), now: at(24)) == .working)
+        #expect(ClaudeTabState.resolve(event: turn, activity: monitor.snapshot(), now: at(30)) == .idle)
+    }
+
+    /// The banner rule waits while a resize or scrolling may hide `/goal`'s
+    /// spinner after a Stop.
+    @Test func aRedrawMayBeHiddenAfterAResizeOrScrolling() {
+        let monitor = TerminalActivityMonitor()
+        #expect(!monitor.snapshot().redrawMayBeHidden(now: at(10)))
+        monitor.noteSent(Array("\u{1B}[<65;40;10M".utf8)[...], at: at(10))
+        #expect(monitor.snapshot().redrawMayBeHidden(now: at(12)))
+        #expect(!monitor.snapshot().redrawMayBeHidden(now: at(12.6)))
+        monitor.noteResize(at: at(20))
+        #expect(monitor.snapshot().redrawMayBeHidden(now: at(22)))
+        // Motion is not scrolling.
+        let moved = TerminalActivityMonitor()
+        moved.noteSent(Array("\u{1B}[<35;40;10M".utf8)[...], at: at(10))
+        #expect(!moved.snapshot().redrawMayBeHidden(now: at(10.5)))
+    }
+
+    @Test func wheelReportsAreToldApartFromOtherMouseReports() {
+        func scrolls(_ bytes: [UInt8]) -> (scroll: Bool, input: Bool) {
+            let monitor = TerminalActivityMonitor()
+            monitor.noteSent(bytes[...], at: at(10))
+            return (monitor.snapshot().lastScroll != nil, monitor.snapshot().lastInput != nil)
+        }
+        func sgr(_ s: String) -> [UInt8] { Array("\u{1B}[<\(s)".utf8) }
+        #expect(scrolls(sgr("64;10;5M")) == (true, false))                         // wheel up
+        #expect(scrolls(sgr("65;10;5M")) == (true, false))                         // wheel down
+        #expect(scrolls(sgr("80;10;5M")) == (true, false))                         // control+wheel
+        #expect(scrolls([0x1B, 0x5B, 0x4D, 32 + 65, 40, 40]) == (true, false))     // legacy
+        #expect(scrolls(sgr("35;10;5M")) == (false, false))                        // motion
+        #expect(scrolls(sgr("0;10;5M")) == (false, true))                          // left press
+        #expect(scrolls(Array("\u{1B}[A".utf8)) == (false, true))                  // a key
+    }
+
     @Test func idlePromptNeverMakesATabFinished() {
         #expect(!event(.idlePrompt).carriesState)
         #expect(!event(.other).carriesState)
@@ -616,6 +708,54 @@ struct ClaudeTabStateTrackerTests {
         try write(#"{"hook_event_name":"Stop","session_id":"A"}"#, tab: tabID, in: dir, at: at(20))
         await tick(21)
         await tick(24)
+        #expect(tab.claudeState == .finished)
+        #expect(notifier.announced.count == 1)
+    }
+
+    /// `/goal` going on after a Stop while the user scrolls a fullscreen
+    /// Claude: the scrolled redraws hide its spinner, which must neither
+    /// announce that Stop (off screen) nor count it as watched (on screen) -
+    /// either would leave the goal's real end silent. Scrolling from 6 s
+    /// starts before the spinner was seen again (the tab reads finished),
+    /// from 9 s after (working).
+    @Test(arguments: [false, true], [60, 90])
+    func scrollingDuringGoalAnnouncesOnlyItsEnd(onScreen: Bool, scrollFrom: Int) async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xylem-events-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tabID = UUID()
+        let session = TerminalSessionFactory(autoStartClaude: { false }).makeSession(tabID: tabID, title: "t", directory: "/tmp")
+        defer { session.close() }
+        let tab = TerminalTab(id: tabID, title: "t", state: .session(session))
+        tab.claudeSessionID = "A"
+        let notifier = FakeNotifier()
+        let tracker = ClaudeTabStateTracker(eventsDirectory: dir, notifier: notifier, hooksInstalled: true, rememberVersion: { _ in }, accountConfigFile: { nil })
+        let start = Date().addingTimeInterval(1)
+        func at(_ offset: TimeInterval) -> Date { start.addingTimeInterval(offset) }
+        let marker = ClaudeHookBridge.promptMarker(forTab: tabID, in: dir)
+        try Data().write(to: marker)
+        try FileManager.default.setAttributes([.modificationDate: at(1)], ofItemAtPath: marker.path)
+        let wheel = Array("\u{1B}[<64;40;10M".utf8)[...]
+
+        // The goal's in-between Stop at 5; its spinner runs until 20, the
+        // user scrolls until 15 (on screen until 16 in that case).
+        try write(#"{"hook_event_name":"Stop","session_id":"A"}"#, tab: tabID, in: dir, at: at(5))
+        for step in 60..<200 {
+            let t = Double(step) / 10
+            if (scrollFrom..<150).contains(step) { session.activity.noteSent(wheel, at: at(t)) }
+            session.activity.noteOutput(at: at(t + 0.05))
+            if step % 10 == 0 {
+                let seen = onScreen && t < 16
+                if seen { tracker.markSeen(tab) }
+                await tracker.refresh(tabs: [tab], activeTabID: seen ? tabID : nil, appIsActive: true, now: at(t))
+            }
+        }
+        #expect(notifier.announced.isEmpty)
+        try write(#"{"hook_event_name":"Stop","session_id":"A"}"#, tab: tabID, in: dir, at: at(20))
+        for t in [21.0, 24, 25] {
+            await tracker.refresh(tabs: [tab], activeTabID: nil, appIsActive: true, now: at(t))
+        }
         #expect(tab.claudeState == .finished)
         #expect(notifier.announced.count == 1)
     }

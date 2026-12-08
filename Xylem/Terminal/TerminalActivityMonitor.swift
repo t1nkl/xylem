@@ -23,6 +23,13 @@
 //  Doctor's hook check waiting); button presses still are - a click can
 //  pick an option in Claude's dialogs.
 //
+//  A wheel report makes Claude Code's fullscreen renderer redraw its
+//  viewport (measured on 2.1.335 with a long conversation: 14-17 output
+//  batches in 2 s of scrolling, the spinner's rate), so output within
+//  `scrollWindow` of one is not counted - else scrolling an idle tab read
+//  as "working". The classic renderer turns no mouse reporting on and the
+//  terminal scrolls its own scrollback, nothing reaches the program.
+//
 //  And for the terminal's own replies to Claude Code's queries at startup
 //  (XTVERSION, kitty keyboard flags, DA, DECRPM, window size, OSC colour,
 //  kitty graphics), which SwiftTerm also sends through `send` (seen in a
@@ -51,6 +58,8 @@ nonisolated final class TerminalActivityMonitor: Sendable {
     static let echoWindow: TimeInterval = 1.0
     /// Output this soon after a terminal size change is the redraw.
     static let resizeWindow: TimeInterval = 1.0
+    /// Output this soon after a wheel report is the scrolled redraw.
+    static let scrollWindow: TimeInterval = 1.0
     private static let capacity = 32
 
     private struct State {
@@ -61,6 +70,7 @@ nonisolated final class TerminalActivityMonitor: Sendable {
         var isFocused = true
         var focusChangedAt: Date?
         var lastResize: Date?
+        var lastScroll: Date?
     }
 
     private static let focusIn: [UInt8] = [0x1B, 0x5B, 0x49]   // ESC [ I
@@ -75,7 +85,14 @@ nonisolated final class TerminalActivityMonitor: Sendable {
             noteFocus(true, at: time)
         } else if bytes.elementsEqual(Self.focusOut) {
             noteFocus(false, at: time)
-        } else if !Self.isPassiveMouseReport(bytes), !Self.isTerminalReply(bytes) {
+        } else if let code = Self.mouseButtonCode(bytes) {
+            // Bit 64: the wheel, bit 32: motion; anything else is a press.
+            if code & 64 != 0 {
+                noteScroll(at: time)
+            } else if code & 32 == 0 {
+                noteInput(at: time)
+            }
+        } else if !Self.isTerminalReply(bytes) {
             noteInput(at: time)
         }
     }
@@ -101,25 +118,22 @@ nonisolated final class TerminalActivityMonitor: Sendable {
         }
     }
 
-    /// A mouse report for motion or the wheel: SGR `ESC [ < b ; x ; y M|m`
-    /// or legacy `ESC [ M b x y` (b offset by 32), where bit 32 of the
-    /// button code means motion and bit 64 the wheel.
-    static func isPassiveMouseReport(_ bytes: ArraySlice<UInt8>) -> Bool {
+    /// The button code of a mouse report - SGR `ESC [ < b ; x ; y M|m` or
+    /// legacy `ESC [ M b x y` (b offset by 32), where bit 32 means motion
+    /// and bit 64 the wheel; nil for any other bytes.
+    static func mouseButtonCode(_ bytes: ArraySlice<UInt8>) -> Int? {
         let b = Array(bytes)
-        guard b.count >= 6, b[0] == 0x1B, b[1] == 0x5B else { return false }
-        let code: Int
+        guard b.count >= 6, b[0] == 0x1B, b[1] == 0x5B else { return nil }
         if b[2] == 0x3C {                                  // "<": SGR
             guard let last = b.last, last == 0x4D || last == 0x6D,
-                  let semicolon = b.firstIndex(of: 0x3B), semicolon > 3,
-                  let value = Int(String(decoding: b[3..<semicolon], as: UTF8.self))
-            else { return false }
-            code = value
-        } else if b[2] == 0x4D, b.count == 6 {             // "M": legacy X10
-            code = Int(b[3]) - 32
-        } else {
-            return false
+                  let semicolon = b.firstIndex(of: 0x3B), semicolon > 3
+            else { return nil }
+            return Int(String(decoding: b[3..<semicolon], as: UTF8.self))
         }
-        return code & 32 != 0 || code & 64 != 0
+        if b[2] == 0x4D, b.count == 6 {                    // "M": legacy X10
+            return Int(b[3]) - 32
+        }
+        return nil
     }
 
     func noteInput(at time: Date = Date()) {
@@ -139,10 +153,16 @@ nonisolated final class TerminalActivityMonitor: Sendable {
         state.withLock { $0.lastResize = time }
     }
 
+    /// The user scrolled the program's view (a wheel report on its way).
+    func noteScroll(at time: Date = Date()) {
+        state.withLock { $0.lastScroll = time }
+    }
+
     func noteOutput(at time: Date = Date()) {
         state.withLock { state in
             if let input = state.lastInput, time.timeIntervalSince(input) < Self.echoWindow { return }
             if let resize = state.lastResize, time.timeIntervalSince(resize) < Self.resizeWindow { return }
+            if let scroll = state.lastScroll, time.timeIntervalSince(scroll) < Self.scrollWindow { return }
             state.outputTimes.append(time)
             if state.outputTimes.count > Self.capacity {
                 state.outputTimes.removeFirst(state.outputTimes.count - Self.capacity)
@@ -157,7 +177,8 @@ nonisolated final class TerminalActivityMonitor: Sendable {
                 outputTimes: $0.outputTimes,
                 isFocused: $0.isFocused,
                 focusChangedAt: $0.focusChangedAt,
-                lastResize: $0.lastResize
+                lastResize: $0.lastResize,
+                lastScroll: $0.lastScroll
             )
         }
     }
