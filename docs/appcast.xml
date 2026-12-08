@@ -7,6 +7,18 @@
     <language>en</language>
     <!-- items: newest first -->
     <item>
+      <title>v1.3.3</title>
+      <pubDate>Tue, 08 Dec 2026 13:36:06 GMT</pubDate>
+      <sparkle:version>34</sparkle:version>
+      <sparkle:shortVersionString>1.3.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+### Fixed
+- **Scrolling no longer lights a tab's busy ring.** In Claude Code's fullscreen mode (`/tui fullscreen`), scrolling back through a long conversation made Claude redraw its screen, and Xylem took that for Claude working: the yellow ring came on while Claude was idle. Scrolling now leaves the ring off, and a tab where Claude really is working (including a `/goal` that goes on after a stop) stays working while you scroll. The classic mode was not affected.
+]]></description>
+      <enclosure url="https://github.com/t1nkl/xylem/releases/download/v1.3.3/Xylem-v1.3.3.dmg" type="application/octet-stream" sparkle:edSignature="IBzTAEQVtEVW7vVMu1dW9bf5OcVEsJpZs2iZIc3cwOctHJ/ZE3MqqTyyZASlmTXDXVWLsomGqAw6WcKgJYYHDg==" length="10687086"/>
+    </item>
+    <item>
       <title>v1.3.2</title>
       <pubDate>Wed, 02 Dec 2026 17:41:39 GMT</pubDate>
       <sparkle:version>33</sparkle:version>
