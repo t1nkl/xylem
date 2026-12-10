@@ -43,6 +43,8 @@ die() { echo "✗ $*" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || die "gh is not logged in"
 gh api "repos/${REPO}/git/ref/tags/${VERSION}" >/dev/null 2>&1 \
   || die "tag $VERSION is not in $REPO - tag and push first"
+git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null \
+  || die "tag $VERSION is not in this checkout - the changelog page needs it (git fetch --tags)"
 gh api "repos/${REPO}/pages" >/dev/null 2>&1 \
   || die "GitHub Pages is off in $REPO (Settings > Pages > main / docs) - the appcast would never go live"
 

@@ -1851,7 +1851,7 @@ export function useAuth() {
     const ask = t.ask;
     t.ask = null;
     if (ask.kind === 'memory') { t.lines.push(res(i ? 'Opened ~/.claude/CLAUDE.md in your editor' : 'Opened ./CLAUDE.md in your editor')); changed(t); return; }
-    if (i === 2) { t.lines.push(res('Interrupted · What should Claude do instead?')); t.status = 'idle'; changed(t); term.focus(); return; }
+    if (i === 2) { t.lines.push(res('Interrupted · What should Claude do instead?')); t.status = 'idle'; if (ui.keep === t.id) ui.keep = null; changed(t); term.focus(); return; }
     work(t, 'Building the docs', 3);
     changed(t);
     play(t, [
