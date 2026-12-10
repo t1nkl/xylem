@@ -5,7 +5,8 @@
 #      title, notes and Xylem-<version>.dmg - what users and Sparkle download.
 #   2. Check the asset downloads without signing in and matches.
 #   3. Add the version to docs/appcast.xml (GitHub Pages serves docs/)
-#      - only now, so no client sees an update whose file isn't there yet.
+#      - only now, so no client sees an update whose file isn't there yet -
+#      and rebuild the changelog page (scripts/make-changelog.py).
 #      The commit is made in a fresh clone and pushed; `git pull` afterwards.
 #   4. Wait until Pages serves the new appcast.
 #
@@ -134,11 +135,18 @@ feed = feed.replace(marker, marker + item, 1)
 open(path, "w", encoding="utf-8").write(feed)
 PY
 xmllint --noout "$WORK/docs/appcast.xml" || die "appcast.xml is not valid XML"
-if git -C "$WORK" diff --quiet; then
-  echo "▸ appcast.xml unchanged"
+# The changelog page, from this checkout's notes and tags.
+python3 scripts/make-changelog.py --out "$WORK/docs/changelog/index.html" \
+  || die "couldn't build the changelog page"
+grep -q "id=\"${VERSION}\"" "$WORK/docs/changelog/index.html" \
+  || die "the changelog page has no $VERSION - is the tag in this checkout? (git fetch --tags)"
+xmllint --noout "$WORK/docs/sitemap.xml" || die "sitemap.xml is not valid XML"
+git -C "$WORK" add -A docs
+if git -C "$WORK" diff --cached --quiet; then
+  echo "▸ appcast.xml and changelog unchanged"
 else
   git -C "$WORK" -c user.name=t1nkl -c "user.email=${GH_ID}+t1nkl@users.noreply.github.com" \
-    commit -qam "appcast: ${VERSION} (build ${BUILD})"
+    commit -qm "appcast: ${VERSION} (build ${BUILD})"
   git -C "$WORK" push -q
 fi
 rm -rf "$WORK"

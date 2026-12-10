@@ -53,6 +53,8 @@
     "Run several Claude Code sessions side by side, one per tab",
     "Tabs in a sidebar or in a row above the terminal, like a browser",
     "See which session is working, finished or waiting for your permission",
+    "Tabs grouped by status, the ones that need you first",
+    "Reopen a closed tab within a minute, its session still running",
     "Tabs reopen with their own conversation after a restart",
     "Skills, agents, MCP servers, plugins, permissions and hooks of the current project in one panel",
     "Token usage and API-price costs by model, project, session and day",
@@ -582,7 +584,7 @@
     .tab { grid-template-columns: 34px; padding: 3px; }
     .tab > div:nth-child(2) { display: none; }
     .toolbar { grid-row: 1; grid-column: 1; padding: 0 10px; }
-    .pill .sep, .pill .model, .limits { display: none; }
+    .pill .sep, .pill .model, .limits, .pill.ctx { display: none; }
     .term { grid-row: 3; grid-column: 1; padding: 12px 14px 0; }
     .strip { grid-row: 4; grid-column: 1; }
     .overlay { left: 50%; top: 100px; }
@@ -633,6 +635,7 @@
   .ttab .tp { margin-top: 2px; font-size: 11px; color: var(--w-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ttab.on .tp { color: var(--w-text2); }
   .ttab .tp.warn { color: var(--w-amber); font-weight: 500; }
+  .ttab .tp.err { color: var(--w-red); font-weight: 500; }
   .ttab .tp.none { opacity: .7; }
   .ttab .x { margin-left: auto; width: 15px; height: 15px; border-radius: 4px; display: none; place-items: center; color: var(--w-text2); flex: none; }
   .ttab:hover .x, .ttab:focus-within .x { display: grid; }
@@ -685,6 +688,32 @@
   }
   @media (prefers-reduced-motion: reduce) { .ttab.slide { transition: none; } }
 
+  /* Group Tabs by Status: sections in the sidebar, a thin line between groups on top */
+  .tabs { overflow-y: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .side.grouped .label { display: none; }
+  .grp-h { display: flex; align-items: center; gap: 6px; padding: 8px 6px 4px; color: var(--w-text2); font-size: 11px; font-weight: 600; }
+  .grp-h:first-child { padding-top: 0; }
+  .grp-h i { width: 7px; height: 7px; border-radius: 50%; }
+  .grp-h small { color: var(--w-muted); font-size: 11px; font-weight: 500; }
+  .grp-h.needs i { background: var(--w-blue); } .grp-h.working i { background: var(--w-busy); } .grp-h.idle i { background: var(--w-green); }
+  .tdiv { flex: none; align-self: stretch; width: 1px; margin: 10px 2px; background: rgba(255,255,255,.14); }
+  .t { display: flex; align-items: center; gap: 5px; }
+  .t > span:first-child, .ttab .tt span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { flex: none; padding: 2px 5px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 1; color: #fff; }
+  .badge.plan { background: #2F6FD6; }
+  .tab.on .badge.plan { background: rgba(255,255,255,.22); }
+  .b .bg { flex: none; color: var(--w-text2); }
+  .cache { display: none; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+  .cache.warm, .cache.cold { display: flex; }
+  .cache.warm { color: var(--w-amber); } .cache.cold { color: var(--w-blue); }
+  .cache .ico { width: 13px; height: 13px; }
+  .toast.act { pointer-events: auto; }
+  .toast .tact { all: unset; cursor: pointer; margin-left: 10px; color: var(--w-blue); font-weight: 600; }
+  .toast .tact:hover { text-decoration: underline; }
+  .toast .tact:focus-visible { outline: 2px solid var(--w-blue); outline-offset: 2px; border-radius: 3px; }
+  @media (max-width: 680px) { .grp-h { display: none; } .tabs { overflow: visible; } }
+
   /* the Show tabs switch under the window, as in Settings > General */
   .layout { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 14px; margin: 22px auto 0; font-size: 15px; color: var(--text2); }
   .layout .seg2 { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
@@ -693,6 +722,15 @@
   .layout button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
   .layout button[aria-checked="true"] { background: var(--accent); color: #fff; font-weight: 600; }
   .layout svg { width: 18px; height: 14px; flex: none; }
+  .gsw { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; margin-left: 10px; }
+  .gsw input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .gsw .sw { position: relative; width: 34px; height: 20px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s; }
+  .gsw .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .gsw input:checked + .sw { background: var(--accent); box-shadow: none; }
+  .gsw input:checked + .sw::after { transform: translateX(14px); }
+  .gsw input:focus-visible + .sw { outline: 2px solid var(--green); outline-offset: 2px; }
+  .gsw:hover { color: var(--text); }
+  @media (prefers-reduced-motion: reduce) { .gsw .sw, .gsw .sw::after { transition: none; } }
   /* Phones already show the tabs as a row of avatars above the terminal, so
      the switch would change little there. */
   @media (max-width: 680px) { .layout, .try .wide { display: none; } }
@@ -707,7 +745,7 @@
     Xylem
   </a>
   <div class="topr">
-    <nav aria-label="Page"><a href="#features">Features</a><a href="#install">Install</a><a href="#faq">Questions</a></nav>
+    <nav aria-label="Page"><a href="#features">Features</a><a href="#install">Install</a><a href="#faq">Questions</a><a href="changelog/">Changelog</a></nav>
     <a class="gh" href="https://github.com/t1nkl/xylem" data-goatcounter-click="github-top" data-goatcounter-title="GitHub (top)"><svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     <a class="btn hdl" href="https://github.com/t1nkl/xylem/releases/latest" data-goatcounter-click="download-header" data-goatcounter-title="Download for Mac (header)" tabindex="-1" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2v9m0 0 3.5-3.5M9 11 5.5 7.5M3 14.5h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download</a>
   </div>
@@ -741,6 +779,9 @@
     <symbol id="i-copy" viewBox="0 0 16 16"><rect x="4" y="3" width="8.5" height="11" rx="1.5"/><path d="M6.5 3V2h3.5v1M6 7h4.5M6 9.5h4.5"/></symbol>
     <symbol id="i-clip" viewBox="0 0 16 16"><path d="M13 7.5l-5.3 5.3a3 3 0 01-4.3-4.3L9 3a2 2 0 012.9 2.9L6.4 11.4a1 1 0 01-1.5-1.5L10 4.9"/></symbol>
     <symbol id="i-photo" viewBox="0 0 16 16"><rect x="1.8" y="3" width="12.4" height="10" rx="1.8"/><circle cx="5.5" cy="6.5" r="1.1"/><path d="M2 11.5l3.5-3 2.5 2 2.5-2.5 3.6 3.2"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 16 16"><path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3M3.5 2.5v2.6h2.6"/></symbol>
+    <symbol id="i-snow" viewBox="0 0 16 16"><path d="M8 1.5v13M2.4 4.75l11.2 6.5M2.4 11.25l11.2-6.5M6.3 2.6L8 4.2l1.7-1.6M6.3 13.4L8 11.8l1.7 1.6"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 16 16"><circle cx="8" cy="9" r="5.5"/><path d="M8 9V6.2M6.3 1.8h3.4"/></symbol>
     <symbol id="i-viewfinder" viewBox="0 0 16 16"><path d="M2 5.5V3.5a1.5 1.5 0 011.5-1.5h2M10.5 2h2A1.5 1.5 0 0114 3.5v2M14 10.5v2a1.5 1.5 0 01-1.5 1.5h-2M5.5 14h-2A1.5 1.5 0 012 12.5v-2"/><circle cx="8" cy="8" r="2.4"/></symbol>
   </defs>
 </svg>
@@ -777,7 +818,7 @@
         <button type="button" class="round" data-act="newtab" aria-label="New Tab"><svg class="ico"><use href="#i-plus"/></svg></button>
         <div class="wtitle"><b></b><span></span></div>
         <div class="pill ctx"><button type="button" class="model" data-act="model" aria-haspopup="menu" aria-label="Model"><svg class="ico" aria-hidden="true"><use href="#i-cpu"/></svg><span class="mname">Opus</span><svg class="ico small" aria-hidden="true"><use href="#i-chev-down"/></svg></button><span class="sep"></span><button type="button" class="model effort" data-act="effort" aria-haspopup="menu" aria-label="Effort"><svg class="ico" aria-hidden="true"><use href="#i-brain"/></svg><span class="ename">Medium</span><svg class="ico small" aria-hidden="true"><use href="#i-chev-down"/></svg></button></div>
-        <div class="pill meters"><span class="ctxring" data-tip="" role="img" aria-label="Context"><svg class="cring" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.5"/><circle class="fill" cx="8" cy="8" r="6.5" stroke-dasharray="0 41"/></svg></span><span class="sep"></span><span class="limits" data-tip="Plan usage limits (from Claude Code)&#10;5-hour: 34% used, resets at 16:10&#10;Weekly: 58% used, resets Mon 09:00" aria-label="Plan usage: 5-hour 34%, weekly 58%"><svg class="ico" aria-hidden="true"><use href="#i-hourglass"/></svg>5h 34%<span class="dim">·</span>7d 58%</span></div>
+        <div class="pill meters"><span class="ctxring" data-tip="" role="img" aria-label="Context"><svg class="cring" viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="6.5"/><circle class="fill" cx="8" cy="8" r="6.5" stroke-dasharray="0 41"/></svg></span><span class="cache" data-tip="" role="img"></span><span class="sep"></span><span class="limits" data-tip="Plan usage limits (from Claude Code)&#10;5-hour: 34% used, resets at 16:10&#10;Weekly: 58% used, resets Mon 09:00" aria-label="Plan usage: 5-hour 34%, weekly 58%"><svg class="ico" aria-hidden="true"><use href="#i-hourglass"/></svg>5h 34%<span class="dim">·</span>7d 58%</span></div>
         <div class="pill icons"><button type="button" class="ib usage" data-act="usage" aria-label="Usage"><svg class="ico"><use href="#i-chart"/></svg></button></div>
         <div class="pill icons"><button type="button" class="ib" data-act="insp" aria-label="Show or hide the right panel"><svg class="ico"><use href="#i-inspector"/></svg></button></div>
       </div>
@@ -834,7 +875,7 @@
       </form>
       <div class="overlay keys" role="dialog" aria-label="Keyboard Shortcuts">
         <b>Keyboard Shortcuts</b>
-        <dl><dt>⌘T</dt><dd>New Tab</dd><dt>⌘O</dt><dd>Open Folder</dd><dt>⌘1-9</dt><dd>Switch to a tab</dd><dt>⌘K</dt><dd>Command Palette and past prompts</dd><dt>⌘U</dt><dd>Usage Dashboard</dd><dt>⌃⌘S</dt><dd>Tab List</dd><dt>⌃⌘I</dt><dd>Claude / Git Panel</dd><dt>⌃⌘1-4</dt><dd>Claude, Git, Files, Changes</dd><dt>⌘F</dt><dd>Find in the terminal</dd><dt>⌘/</dt><dd>All shortcuts</dd></dl>
+        <dl><dt>⌘T</dt><dd>New Tab</dd><dt>⌘O</dt><dd>Open Folder</dd><dt>⌘1-9</dt><dd>Switch to a tab</dd><dt>⇧⌘T</dt><dd>Reopen Closed Tab</dd><dt>⌃⌘U</dt><dd>Next tab waiting for you</dd><dt>⌘K</dt><dd>Command Palette and past prompts</dd><dt>⌘U</dt><dd>Usage Dashboard</dd><dt>⌃⌘S</dt><dd>Tab List</dd><dt>⌃⌘I</dt><dd>Claude / Git Panel</dd><dt>⌃⌘1-4</dt><dd>Claude, Git, Files, Changes</dd><dt>⌘F</dt><dd>Find in the terminal</dd><dt>⌘/</dt><dd>All shortcuts</dd></dl>
       </div>
       <div class="overlay menu" role="menu" aria-label="Model"></div>
       <div class="overlay pop" role="dialog" aria-label="Doctor">
@@ -849,19 +890,20 @@
       <button type="button" class="banner" data-act="banner"><img src="assets/icon-192.png" width="30" height="30" alt=""><span><b></b><small></small></span></button>
     </div>
 
-    <div class="layout" role="radiogroup" aria-label="Show tabs">
-      <span>Show tabs</span>
-      <span class="seg2">
+    <div class="layout">
+      <span id="layout-label">Show tabs</span>
+      <span class="seg2" role="radiogroup" aria-labelledby="layout-label">
         <button type="button" role="radio" aria-checked="true" data-layout="side"><svg viewBox="0 0 18 14" aria-hidden="true"><rect x=".75" y=".75" width="16.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2.5" y="2.5" width="4" height="9" rx="1" fill="currentColor"/></svg>In the sidebar</button>
         <button type="button" role="radio" aria-checked="false" data-layout="top"><svg viewBox="0 0 18 14" aria-hidden="true"><rect x=".75" y=".75" width="16.5" height="12.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2.5" y="2.5" width="13" height="3" rx="1" fill="currentColor"/></svg>Above the terminal</button>
       </span>
+      <label class="gsw"><input type="checkbox" name="group-by-status" checked><span class="sw" aria-hidden="true"></span>Group by status</label>
     </div>
 
-    <p class="try">Xylem runs the same <code>claude</code> you use in Terminal and leaves your Claude Code settings alone. Try it: the window above works. Switch tabs, answer Claude's question, open ⌘K, browse the project's files and changes from the icons on the right,<span class="wide"> put the tabs above the terminal,</span> or pick a feature below.</p>
+    <p class="try">Xylem runs the same <code>claude</code> you use in Terminal and leaves your Claude Code settings alone. Try it: the window above works. Switch tabs, answer Claude's question, close a tab and bring it back, open ⌘K, browse the project's files and changes from the icons on the right,<span class="wide"> put the tabs above the terminal,</span> or pick a feature below.</p>
     <h2 class="sr-only">Features</h2>
     <div class="tour" id="features">
-      <button type="button" data-key="attention" aria-pressed="false"><span class="sym"><span class="r"></span></span><h3>See which tab needs you</h3><p>A yellow ring while Claude is working, a blue dot when it has finished, an orange mark when it needs your permission, a red one when an API error stopped it. The Dock badge, notifications and ⌃⌘U point to the same tab.</p></button>
-      <button type="button" data-key="tabs" aria-pressed="false"><span class="sym"><svg class="ico fi" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3M3.5 2.5v2.6h2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h3>Tabs that remember</h3><p>Quit Xylem and open it again: every tab picks up its own conversation where you left off.</p></button>
+      <button type="button" data-key="attention" aria-pressed="false"><span class="sym"><span class="r"></span></span><h3>See which tab needs you</h3><p>A yellow ring while Claude is working, a blue dot when it has finished, an orange mark when it needs your permission, a red one when an API error stopped it. The tabs that need you come first, and the Dock badge, notifications and ⌃⌘U take you there.</p></button>
+      <button type="button" data-key="tabs" aria-pressed="false"><span class="sym"><svg class="ico fi" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3M3.5 2.5v2.6h2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><h3>Tabs that remember</h3><p>Quit Xylem and open it again: every tab picks up its own conversation where you left off. Closed one by mistake? ⇧⌘T brings it back.</p></button>
       <button type="button" data-key="panel" aria-pressed="false"><span class="sym"><svg class="ico fi" aria-hidden="true"><use href="#i-inspector"/></svg></span><h3>Your setup, in one panel</h3><p>Skills, agents, MCP servers, plugins, permissions and hooks for the current project, and where each one comes from.</p></button>
       <button type="button" data-key="usage" aria-pressed="false"><span class="sym"><kbd>⌘</kbd><kbd>U</kbd></span><h3>Know what you've used</h3><p>Tokens and what they would cost at API prices, by model, project, session and day, subagents included.</p></button>
       <button type="button" data-key="prompts" aria-pressed="false"><span class="sym"><kbd>⌘</kbd><kbd>K</kbd></span><h3>Find any past prompt</h3><p>Search everything you have ever asked Claude, in any project, and jump back into that conversation.</p></button>
@@ -953,7 +995,7 @@
   <div class="wrap">
     <p>Xylem is an independent project and is not affiliated with Anthropic. Claude is a trademark of Anthropic.</p>
     <p>This site counts visits with GoatCounter, without cookies or anything that identifies you.</p>
-    <p>© 2026 t1nkl. Free and open source under the GNU GPL v3, <a href="https://github.com/t1nkl/xylem" data-goatcounter-click="github-footer" data-goatcounter-title="GitHub (footer)">source code on GitHub</a>. Built with SwiftTerm, Sparkle, the Sentry SDK (MIT) and highlight.js (BSD).</p>
+    <p>© 2026 t1nkl. Free and open source under the GNU GPL v3, <a href="https://github.com/t1nkl/xylem" data-goatcounter-click="github-footer" data-goatcounter-title="GitHub (footer)">source code on GitHub</a>, <a href="changelog/">changelog</a>. Built with SwiftTerm, Sparkle, the Sentry SDK (MIT) and highlight.js (BSD).</p>
   </div>
 </footer>
 
@@ -965,7 +1007,7 @@
   const win = document.querySelector('.win');
   const $ = s => win.querySelector(s);
   const term = $('.term'), tabList = $('.tabs'), insp = $('.insp'), strip = $('.strip');
-  const title = $('.wtitle b'), path = $('.wtitle span'), ctxRing = $('.ctxring'), ctxFill = $('.cring .fill');
+  const title = $('.wtitle b'), path = $('.wtitle span'), ctxRing = $('.ctxring'), ctxFill = $('.cring .fill'), cacheEl = $('.cache');
   const modelBtn = $('.pill .model'), modelName = $('.mname');
   const effortBtn = $('.pill .effort'), effortName = $('.ename');
   const palette = $('.overlay.palette'), palField = palette.querySelector('.field'), palList = palette.querySelector('.results');
@@ -1015,28 +1057,28 @@
   let seq = 0;
   const mk = o => ({ id: ++seq, model: 'Opus', effort: 'Medium', draft: '', ctx: null, status: 'idle', unseen: false, lines: [], prompt: '', branch: null, ...o });
   const tabs = [
-    mk({ name: 'checkout-service', path: '~/code/checkout-service', branch: 'fix/webhook-retries', ctx: 43, status: 'working',
+    mk({ name: 'checkout-service', title: 'Payment webhook retries', path: '~/code/checkout-service', branch: 'fix/webhook-retries', ctx: 43, status: 'working',
       prompt: 'Add retries to the payment webhook, max 3, with backoff',
       work: { label: 'Writing the retry test', start: 0, base: 71 },
       lines: [you('Add retries to the payment webhook, max 3, with backoff'),
         say('I\'ll wrap the delivery in a retry loop with exponential backoff.'),
         tool('Update', 'src/webhooks/deliver.ts'), res('Updated with 11 additions and 2 removals'),
         tool('Bash', 'npm test -- webhooks'), res('18 passed')] }),
-    mk({ name: 'docs-site', path: '~/code/docs-site', branch: 'main', ctx: 21, status: 'needs',
+    mk({ name: 'docs-site', title: 'Docs sidebar rebuild', path: '~/code/docs-site', branch: 'main', ctx: 21, status: 'needs',
       prompt: 'Rebuild the docs with the new sidebar',
       lines: [you('Rebuild the docs with the new sidebar'),
         say('The sidebar config is updated. Rebuilding from a clean output folder.'),
         tool('Bash', 'rm -rf .vitepress/dist &amp;&amp; npm run docs:build')],
       ask: { q: 'Do you want to proceed?', sel: 0, opts: ['Yes', 'Yes, and don\'t ask again for npm run docs:build', 'No, and tell Claude what to do differently'], kind: 'perm' } }),
-    mk({ name: 'mobile-app', path: '~/code/mobile-app', branch: 'release/3.2', ctx: 64, status: 'done', unseen: true,
+    mk({ name: 'mobile-app', title: 'Login screen flicker', path: '~/code/mobile-app', branch: 'release/3.2', ctx: 64, status: 'done', unseen: true, tasks: 1, cache: { min: 4 },
       prompt: 'Why does the login screen flicker?',
       lines: [you('Why does the login screen flicker?'), tool('Read', 'src/screens/Login.tsx'),
         say('The screen renders twice: <span class="you">useAuth</span> starts as <span class="you">undefined</span>, shows the spinner, then the form. Starting it from the cached session removes the second render.'),
         tool('Update', 'src/hooks/useAuth.ts'), res('Updated with 3 additions and 1 removal'), note('✻ Worked for 1m 12s')] }),
-    mk({ name: 'infra', path: '~/code/infra', ctx: 12, prompt: 'Bump the staging node pool',
-      lines: [you('Bump the staging node pool'), tool('Update', 'terraform/staging/nodes.tf'), res('node_count 3 to 5'),
-        say('The plan adds two nodes and changes nothing else. Apply it when you\'re ready.')] }),
-    mk({ name: 'billing-worker', path: '~/code/billing-worker', branch: 'main', ctx: 18, status: 'stopped', unseen: true,
+    mk({ name: 'infra', title: 'Staging node pool', path: '~/code/infra', ctx: 12, mode: 'plan', cache: { cold: '136K' }, prompt: 'Bump the staging node pool',
+      lines: [you('Bump the staging node pool'), tool('Read', 'terraform/staging/nodes.tf'),
+        say('Plan: raise <span class="you">node_count</span> from 3 to 5 in terraform/staging/nodes.tf. That adds two nodes and changes nothing else. Approve it and I\'ll make the change.')] }),
+    mk({ name: 'billing-worker', title: 'Payout reconciliation', path: '~/code/billing-worker', branch: 'main', ctx: 18, status: 'stopped', unseen: true,
       prompt: 'Reconcile yesterday\'s payouts against the ledger',
       lines: [you('Reconcile yesterday\'s payouts against the ledger'), tool('Read', 'src/payouts.py'),
         '<div class="gap err">⎿  API Error: Request rejected (429) · rate limited</div>'] }),
@@ -1044,7 +1086,18 @@
   ];
   let activeId = tabs[0].id;
   const active = () => tabs.find(t => t.id === activeId);
-  const ui = { drawer: null, sel: {}, open: new Set(), panel: 'claude', scope: 'project', closed: new Set(['Sessions', 'Agent Teams', 'Agents', 'Plugins', 'Permissions', 'Hooks', 'Worktrees', 'Branches']), query: '' };
+  // A tab's name: the one Claude Code gave its session, else the folder.
+  const label = t => t.title || t.name;
+  const ui = { grouped: true, keep: null, drawer: null, sel: {}, open: new Set(), panel: 'claude', scope: 'project', closed: new Set(['Sessions', 'Agent Teams', 'Agents', 'Plugins', 'Permissions', 'Hooks', 'Worktrees', 'Branches']), query: '' };
+  // Group Tabs by Status: Needs You, Working, Idle. The groups are drawn from
+  // the one tab order, so a tab whose status changes goes back to its place.
+  // The active tab that needed you, or whose turn ended while you watched,
+  // stays in Needs You until you leave it.
+  const GROUPS = [['needs', 'Needs You'], ['working', 'Working'], ['idle', 'Idle']];
+  const groupOf = t => t.picker ? 2 : t.unseen || t.status === 'needs' || ui.keep === t.id ? 0 : t.status === 'working' ? 1 : 2;
+  const inOrder = list => ui.grouped ? [0, 1, 2].flatMap(g => list.filter(t => groupOf(t) === g)) : list;
+  // Closed tabs held for a minute, Claude still running, for Reopen Closed Tab.
+  const held = [];
 
   // ---------- timers: only while something runs ----------
   let visible = false;
@@ -1057,7 +1110,8 @@
   function play(t, steps, done) {
     let i = 0;
     const next = () => {
-      if (!tabs.includes(t)) return;
+      // A closed tab held for ⇧⌘T keeps running; a discarded one stops.
+      if (!tabs.includes(t) && !held.some(h => h.t === t)) return;
       if (i >= steps.length) { done?.(); return; }
       const [ms, fn] = steps[i++];
       later(t, ms, () => { fn(); changed(t); next(); });
@@ -1081,12 +1135,18 @@
     el.querySelector('.dim').textContent = workMeta(t);
   }
   const workMeta = t => `(${t.work.base + Math.round((performance.now() - t.work.start) / 1000)}s · esc to interrupt)`;
-  function work(t, label, base = 0) { t.status = 'working'; t.work = { label, start: performance.now(), base }; t.unseen = false; syncTicker(); }
+  function work(t, label, base = 0) {
+    t.status = 'working'; t.work = { label, start: performance.now(), base }; t.unseen = false; t.cache = null;
+    if (ui.keep === t.id) ui.keep = null;
+    syncTicker();
+  }
   function finish(t, line) {
     if (line) t.lines.push(line);
     t.status = 'done';
     t.work = null;
-    if (t.id !== activeId) { t.unseen = true; notify(t, 'Claude finished', t.prompt); }
+    // A closed tab still held for ⇧⌘T finishes quietly, as in the app.
+    if (t.id === activeId) ui.keep = t.id;
+    else { t.unseen = true; if (tabs.includes(t)) notify(t, 'Claude finished', t.prompt); }
     syncTicker();
   }
 
@@ -1106,35 +1166,47 @@
   function where(t) {
     if (t.picker) return 'No folder selected';
     const tail = '…/' + folder(t.path);
-    return t.branch ? `${ico('branch')}${esc(t.branch)} · ${esc(tail)}` : esc(t.path);
+    const bg = t.tasks ? `<span class="bg" title="${t.tasks} background task${t.tasks > 1 ? 's' : ''} running">⚙ ${t.tasks}</span> · ` : '';
+    return bg + (t.branch ? `${ico('branch')}${esc(t.branch)} · ${esc(tail)}` : esc(t.path));
   }
   function renderTabs() {
     const q = ui.query.toLowerCase();
-    const shown = tabs.filter(t => !q || (t.name + ' ' + t.prompt + ' ' + (t.branch || '')).toLowerCase().includes(q));
-    tabList.innerHTML = shown.map(t => {
+    const shown = tabs.filter(t => !q || (label(t) + ' ' + t.name + ' ' + t.prompt + ' ' + (t.branch || '')).toLowerCase().includes(q));
+    const row = t => {
       const on = t.id === activeId;
       const stopped = t.status === 'stopped' && t.unseen;
       const line = t.picker ? 'Pick a folder' : t.status === 'needs' ? 'Needs your permission…' : stopped ? STOPPED : (t.prompt || 'No prompt yet');
       const state = t.picker ? 'pick a folder' : t.status === 'working' ? 'Claude is working' : t.status === 'needs' ? 'needs your permission' : stopped ? 'stopped by an API error' : t.unseen ? 'finished' : 'quiet';
-      return `<div class="tab${on ? ' on' : ''}${t.picker ? ' picker' : ''}" role="button" tabindex="0" data-tab="${t.id}" aria-pressed="${on}" aria-label="${esc(t.name)}, ${state}">
+      return `<div class="tab${on ? ' on' : ''}${t.picker ? ' picker' : ''}" role="button" tabindex="0" data-tab="${t.id}" aria-pressed="${on}" aria-label="${esc(label(t))}, ${state}">
         <div class="ava">${t.picker ? ico('folder') : esc((folder(t.path).replace(/^\./, '')[0] || '?').toUpperCase())}${mark(t)}</div>
-        <div><div class="t">${esc(t.name)}</div><div class="p${t.status === 'needs' ? ' warn' : stopped ? ' err' : ''}">${esc(line)}</div><div class="b">${where(t)}</div></div>
-        <button type="button" class="x" data-close="${t.id}" aria-label="Close ${esc(t.name)}">${ico('plus', 'rot')}</button></div>`;
-    }).join('') || '<div class="none">No tabs match.</div>';
+        <div><div class="t"><span>${esc(label(t))}</span>${badge(t)}</div><div class="p${t.status === 'needs' ? ' warn' : stopped ? ' err' : ''}">${esc(line)}</div><div class="b">${where(t)}</div></div>
+        <button type="button" class="x" data-close="${t.id}" aria-label="Close ${esc(label(t))}">${ico('plus', 'rot')}</button></div>`;
+    };
+    const head = g => {
+      const n = shown.filter(t => groupOf(t) === g).length;
+      return n ? `<div class="grp-h ${GROUPS[g][0]}" role="heading" aria-level="3"><i></i>${GROUPS[g][1]}<small>${n}</small></div>` : '';
+    };
+    const sorted = inOrder(shown);
+    tabList.innerHTML = sorted.map((t, i) => (ui.grouped && (i === 0 || groupOf(sorted[i - 1]) !== groupOf(t)) ? head(groupOf(t)) : '') + row(t)).join('')
+      || '<div class="none">No tabs match.</div>';
+    $('.side').classList.toggle('grouped', ui.grouped);
     renderTopTabs();
   }
 
   // ---------- tabs above the terminal ----------
   const STOPPED = 'Stopped: Rate limit reached';
+  const badge = t => t.mode === 'plan' ? '<span class="badge plan" title="Plan mode">Plan</span>' : '';
   const stateOf = t => t.picker ? ['', 'Waiting for a folder'] : t.status === 'working' ? ['busy', 'Claude is working'] : t.status === 'needs' ? ['warn', 'Needs your permission'] : t.status === 'stopped' && t.unseen ? ['err', STOPPED] : t.unseen ? ['done', 'Claude finished'] : ['', 'Idle'];
   function renderTopTabs() {
     if (!isTop() || drag) return; // a drag moves the nodes itself
-    topList.innerHTML = tabs.map(t => {
+    const sorted = inOrder(tabs);
+    topList.innerHTML = sorted.map((t, i) => {
       const on = t.id === activeId;
+      const div = ui.grouped && i > 0 && groupOf(sorted[i - 1]) !== groupOf(t) ? '<span class="tdiv" aria-hidden="true"></span>' : '';
       const [line, cls] = t.picker ? ['Pick a folder', ' none'] : t.status === 'needs' ? ['Needs your permission…', ' warn'] : t.status === 'stopped' && t.unseen ? [STOPPED, ' err'] : t.prompt ? [t.prompt, ''] : ['No prompt yet', ' none'];
-      return `<div class="ttab${on ? ' on' : ''}${t.picker ? ' picker' : ''}" role="button" tabindex="0" data-tab="${t.id}" aria-pressed="${on}" aria-label="${esc(t.name)}, ${stateOf(t)[1].toLowerCase()}">
+      return `${div}<div class="ttab${on ? ' on' : ''}${t.picker ? ' picker' : ''}" role="button" tabindex="0" data-tab="${t.id}" aria-pressed="${on}" aria-label="${esc(label(t))}, ${stateOf(t)[1].toLowerCase()}">
         <div class="ava">${t.picker ? ico('folder') : esc((folder(t.path).replace(/^\./, '')[0] || '?').toUpperCase())}${mark(t)}</div>
-        <div class="txt"><div class="tt"><span>${esc(t.name)}</span><button type="button" class="x" data-close="${t.id}" aria-label="Close ${esc(t.name)}">${ico('plus', 'rot')}</button></div><div class="tp${cls}">${esc(line)}</div></div></div>`;
+        <div class="txt"><div class="tt"><span>${esc(label(t))}</span>${badge(t)}<button type="button" class="x" data-close="${t.id}" aria-label="Close ${esc(label(t))}">${ico('plus', 'rot')}</button></div><div class="tp${cls}">${esc(line)}</div></div></div>`;
     }).join('');
     if (cardTab) showCard(cardTab, true);
   }
@@ -1154,8 +1226,10 @@
     if (!t || !el) { hideCard(); return; }
     cardTab = id;
     const [cls, st] = stateOf(t);
-    card.innerHTML = `<b>${esc(t.name)}</b><span class="st ${cls}">${st}</span>` +
+    card.innerHTML = `<b>${esc(label(t))}</b><span class="st ${cls}">${st}</span>` +
       (t.picker ? '' : `<p>${esc(t.prompt || 'No prompt yet')}</p>`) +
+      (t.mode === 'plan' ? '<small>Plan mode</small>' : '') +
+      (t.tasks ? `<small>${t.tasks} background task${t.tasks > 1 ? 's' : ''} running</small>` : '') +
       (t.branch ? `<small>${ico('branch')}${esc(t.branch)}</small>` : '') + `<small>${esc(t.path)}</small>`;
     if (refresh && !card.classList.contains('show')) return;
     const w = win.getBoundingClientRect(), r = el.getBoundingClientRect();
@@ -1198,7 +1272,9 @@
     if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('.x')) return;
     const el = e.target.closest('.ttab');
     if (!el) return;
-    drag = { el, id: +el.dataset.tab, x0: e.clientX, used: 0, moved: false, pid: e.pointerId };
+    // The groups are taken when the drag starts and kept until the drop.
+    drag = { el, id: +el.dataset.tab, x0: e.clientX, used: 0, moved: false, pid: e.pointerId,
+      order: inOrder(tabs).map(t => t.id), groups: ui.grouped ? new Map(tabs.map(t => [t.id, groupOf(t)])) : null };
     hideCard();
   });
   topList.addEventListener('pointermove', e => {
@@ -1214,10 +1290,16 @@
     for (;;) {
       const off = dx - drag.used, step = off > slot / 2 ? 1 : off < -slot / 2 ? -1 : 0;
       if (!step) break;
-      const i = tabs.findIndex(t => t.id === drag.id), j = i + step;
-      if (i < 0 || j < 0 || j >= tabs.length) break;
-      [tabs[i], tabs[j]] = [tabs[j], tabs[i]];
-      const other = topList.querySelector(`[data-tab="${tabs[i].id}"]`);
+      // One step = past the neighbour drawn next to it, within its group.
+      const k = drag.order.indexOf(drag.id), nid = drag.order[k + step];
+      if (k < 0 || nid === undefined || (drag.groups && drag.groups.get(nid) !== drag.groups.get(drag.id))) break;
+      [drag.order[k], drag.order[k + step]] = [nid, drag.id];
+      const i = tabs.findIndex(t => t.id === drag.id);
+      if (i < 0 || !tabs.some(t => t.id === nid)) break;
+      const [moved] = tabs.splice(i, 1);
+      const j = tabs.findIndex(t => t.id === nid);
+      tabs.splice(step > 0 ? j + 1 : j, 0, moved);
+      const other = topList.querySelector(`[data-tab="${nid}"]`);
       if (step > 0) other.after(drag.el); else other.before(drag.el);
       drag.used += step * slot;
       // FLIP: the neighbour starts where it was and slides into place.
@@ -1257,6 +1339,9 @@
     revealActive();
   }
   layoutBtns.forEach(b => b.addEventListener('click', () => setLayout(b.dataset.layout === 'top')));
+  const groupSwitch = document.querySelector('.gsw input');
+  function setGrouped(on) { ui.grouped = on; groupSwitch.checked = on; hideCard(); renderTabs(); }
+  groupSwitch.addEventListener('change', () => setGrouped(groupSwitch.checked));
 
   const folderIcon = c => `<span class="pk-f" style="background:${c}2E;color:${c}"><svg width="11" height="11" viewBox="0 0 16 16"><path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.6H13A1.5 1.5 0 0 1 14.5 5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z" fill="currentColor"/></svg></span>`;
   const pickerHTML = () => `<div class="pk-hero"><span class="pk-icon"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3" fill="currentColor"/><path d="M6.5 9.5l3 2.5-3 2.5M11.5 15h5" fill="none" stroke="#1A1A1A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>Pick a project folder to spin up Claude Code.</span></div>
@@ -1290,6 +1375,13 @@
     ctxFill.style.stroke = used > 90 ? 'var(--w-red)' : used > 70 ? 'var(--w-amber)' : '';
     const tip = t.ctx == null ? 'Context: not known until the next reply' : `Context: ${used}% used, ${100 - used}% left (${used * 10}K of 1M tokens)`;
     ctxRing.dataset.tip = tip; ctxRing.setAttribute('aria-label', tip);
+    // The prompt cache: minutes left in its last 10, a snowflake once it has expired.
+    const c = t.picker ? null : t.cache, hm = d => d.toTimeString().slice(0, 5);
+    cacheEl.className = 'cache' + (c ? (c.cold ? ' cold' : ' warm') : '');
+    cacheEl.innerHTML = c ? (c.cold ? ico('snow') : ico('timer') + c.min + 'm') : '';
+    const ctip = !c ? '' : c.cold ? `Prompt cache expired at ${hm(new Date(Date.now() - 7 * 60000))}: the next message writes ${c.cold} tokens again`
+      : `Prompt cache warm until ${hm(new Date(Date.now() + c.min * 60000))}`;
+    cacheEl.dataset.tip = ctip; cacheEl.setAttribute('aria-label', ctip);
     modelName.textContent = t.model;
     modelBtn.disabled = !!t.picker;
     effortName.textContent = t.picker ? '-' : t.effort;
@@ -1641,25 +1733,51 @@ export function useAuth() {
   function select(id) {
     const t = tabs.find(x => x.id === id);
     if (!t) return;
-    activeId = id;
-    t.unseen = false; // opening a tab clears its "finished" dot, as in the app
+    activate(t);
     closeOverlays();
     renderAll();
     revealActive();
+  }
+  // Showing a tab clears its "finished" dot, as in the app; one that needed
+  // you stays in Needs You while it is shown.
+  function activate(t) {
+    activeId = t.id;
+    ui.keep = groupOf(t) === 0 ? t.id : null;
+    t.unseen = false;
   }
   function addTab(t) {
     if (tabs.length >= 8) { toast('This demo keeps eight tabs'); return null; }
     tabs.push(t); select(t.id); return t;
   }
+  // A closed tab is held (see `held`); ⇧⌘T, the toast or ⌘K puts it back
+  // at its old place.
   function closeTab(id) {
     const i = tabs.findIndex(t => t.id === id);
     if (i < 0) return;
-    stopTimers(tabs[i]);
+    const t = tabs[i];
     tabs.splice(i, 1);
+    if (ui.keep === id) ui.keep = null;
+    if (t.picker) stopTimers(t);
+    else {
+      const h = { t, i };
+      h.timer = setTimeout(() => { held.splice(held.indexOf(h), 1); stopTimers(t); }, 60000);
+      held.push(h);
+      toast(`Closed ${label(t)}`, ['Reopen', 'reopen']);
+    }
     if (!tabs.length) tabs.push(mk({ picker: true, name: 'New Tab', path: 'Pick a folder' }));
-    if (id === activeId) activeId = tabs[Math.min(i, tabs.length - 1)].id;
+    if (id === activeId) activate(tabs[Math.min(i, tabs.length - 1)]);
     syncTicker();
     renderAll();
+  }
+  function reopen() {
+    const h = held.pop();
+    if (!h) { toast('No closed tab to reopen'); return; }
+    if (tabs.length >= 8) { held.push(h); toast('This demo keeps eight tabs'); return; }
+    clearTimeout(h.timer);
+    tabs.splice(Math.min(h.i, tabs.length), 0, h.t);
+    hideToast();
+    syncTicker();
+    select(h.t.id);
   }
   // A recent project opened from a New Tab: the tab becomes that project,
   // its claude continuing the folder's last session (as in the app).
@@ -1709,7 +1827,7 @@ export function useAuth() {
       case 'compact':
         send(t, '/compact', [[1800, () => { t.lines = [note('✻ Conversation compacted (ctrl+o for history)')]; t.ctx = Math.max(4, Math.round((t.ctx || 8) / 5)); t.status = 'idle'; t.work = null; syncTicker(); }]], 'Compacting conversation');
         break;
-      case 'clear': t.lines = []; t.draft = ''; t.ctx = null; t.ask = null; stopTimers(t); t.status = 'idle'; t.work = null; syncTicker(); changed(t); break;
+      case 'clear': t.lines = []; t.draft = ''; t.ctx = null; t.ask = null; stopTimers(t); t.status = 'idle'; t.work = null; if (ui.keep === t.id) ui.keep = null; syncTicker(); changed(t); break;
       case 'memory':
         t.lines.push(you('/memory'));
         t.ask = { q: 'Select memory to edit:', sel: 0, opts: ['Project memory  ./CLAUDE.md', 'User memory  ~/.claude/CLAUDE.md'], kind: 'memory' };
@@ -1726,6 +1844,7 @@ export function useAuth() {
       case 'mcp': if (!t.picker) { t.lines.push(you('/mcp'), res('2 servers connected · github, postgres')); changed(t); } break;
       case 'banner': if (banner.dataset.tab) select(+banner.dataset.tab); hideBanner(); break;
       case 'close': closeOverlays(); break;
+      case 'reopen': reopen(); break;
     }
   }
   function answer(t, i) {
@@ -1760,14 +1879,17 @@ export function useAuth() {
   }
   function toggle(o) { const show = !o.classList.contains('show'); closeOverlays(); o.classList.toggle('show', show); }
   let toastTimer = 0;
-  function toast(text) {
-    toastEl.textContent = text; toastEl.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+  function toast(text, action) {
+    toastEl.innerHTML = esc(text) + (action ? `<button type="button" class="tact" data-act="${action[1]}">${esc(action[0])}</button>` : '');
+    toastEl.classList.toggle('act', !!action);
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, action ? 5000 : 1600);
   }
+  function hideToast() { clearTimeout(toastTimer); toastEl.classList.remove('show', 'act'); }
   let bannerTimer = 0;
   function notify(t, head, body) {
     banner.dataset.tab = t.id;
-    banner.querySelector('b').textContent = `${head} · ${t.name}`;
+    banner.querySelector('b').textContent = `${head} · ${label(t)}`;
     banner.querySelector('small').textContent = body;
     banner.classList.add('show');
     clearTimeout(bannerTimer); bannerTimer = setTimeout(hideBanner, 5000);
@@ -1785,7 +1907,7 @@ export function useAuth() {
   function openOverview() {
     const cards = tabs.filter(t => !t.picker).map(t => {
       const [cls, st] = t.status === 'working' ? ['busy', 'Working'] : t.status === 'needs' ? ['warn', 'Waiting for you'] : t.status === 'stopped' && t.unseen ? ['err', 'Stopped'] : t.unseen ? ['done', 'Finished'] : ['', 'Idle'];
-      return `<button type="button" class="ov-card" data-tab="${t.id}"><b>${esc(t.name)}</b><small>${esc(t.path)}</small><span class="bar"><i style="width:${t.ctx || 0}%"></i></span><small>${t.model}${t.ctx == null ? '' : ` · ${t.ctx}% context`}</small><small>${esc(t.prompt || 'No prompt yet')}</small><span class="st ${cls}">${st}</span></button>`;
+      return `<button type="button" class="ov-card" data-tab="${t.id}"><b>${esc(label(t))}</b><small>${esc(t.path)}</small><span class="bar"><i style="width:${t.ctx || 0}%"></i></span><small>${t.model}${t.ctx == null ? '' : ` · ${t.ctx}% context`}</small><small>${esc(t.prompt || 'No prompt yet')}</small><span class="st ${cls}">${st}</span></button>`;
     }).join('');
     overview.innerHTML = `<div class="ov-grid">${cards || '<div class="nothing">No sessions open.</div>'}</div>`;
     toggle(overview);
@@ -1799,6 +1921,8 @@ export function useAuth() {
     const t = active();
     const cmds = [
       ['New Tab', 'plus', () => runAction('newtab')],
+      ...(held.length ? [['Reopen Closed Tab', 'undo', () => reopen()]] : []),
+      [ui.grouped ? 'Stop Grouping Tabs by Status' : 'Group Tabs by Status', 'sidebar', () => setGrouped(!ui.grouped)],
       ['Usage Dashboard', 'chart', () => runAction('usage')],
       ['All Sessions', 'grid', () => runAction('overview')],
       ...(t.picker ? [] : [['Claude · Compact', 'compress', () => runAction('compact')], ['Claude · Clear', 'eraser', () => runAction('clear')], ['Claude · Goal', 'flag', () => runAction('goal')]]),
@@ -1806,7 +1930,7 @@ export function useAuth() {
       ...(t.branch ? [['Git · New Worktree Tab…', 'branch', () => runAction('worktree')]] : []),
       ...(t.picker ? [] : MODELS.filter(m => m[0] !== t.model).map(([n, a]) => [`Claude · Switch to ${n}`, 'cpu', () => setModel(t, n)])),
       ...(t.picker ? [] : EFFORTS.filter(e => e[0] !== t.effort).map(([n]) => [`Claude · Effort ${n}`, 'brain', () => setEffort(t, n)])),
-      ...tabs.filter(x => x.id !== t.id).map(x => [`Switch to ${x.name}`, 'sidebar', () => select(x.id)])
+      ...tabs.filter(x => x.id !== t.id).map(x => [`Switch to ${label(x)}`, 'sidebar', () => select(x.id)])
     ].filter(([n]) => !q || n.toLowerCase().includes(q)).map(([label, icon, run]) => ({ label: esc(label), icon, run }));
     const prompts = q.length < 2 ? [] : history.filter(([p]) => p.toLowerCase().includes(q)).slice(0, 6).map(([p, proj]) => {
       const i = p.toLowerCase().indexOf(q);
@@ -1899,6 +2023,7 @@ export function useAuth() {
     if (e.metaKey && e.ctrlKey && /^[1-4]$/.test(e.key)) { e.preventDefault(); railSelect(['claude', 'git', 'files', 'changes'][e.key - 1]); return; }
     if (e.metaKey && e.ctrlKey && e.key.toLowerCase() === 'i') { e.preventDefault(); runAction('insp'); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(''); return; }
+    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); reopen(); return; }
     if (e.key === 'Escape') {
       if (win.querySelector('.overlay.show')) { closeOverlays(); term.focus({ preventScroll: true }); return; }
       if (document.activeElement === term) interrupt(active());
