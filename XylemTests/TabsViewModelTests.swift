@@ -114,6 +114,7 @@ struct TabsViewModelTests {
         let session = try #require(closed.session)
         let kept = try #require(vm.tabs[0].session)
         vm.closeTab(closed.id)
+        Self.letHoldPass(vm)
         #expect(closed.session == nil)
         #expect(session.isClosed)
         // The other tab keeps its session.
@@ -259,12 +260,21 @@ struct TabsViewModelTests {
         return store
     }
 
+    /// A closed tab is held for Reopen Closed Tab first; this lets its
+    /// minute pass, as the hold's timer does.
+    static func letHoldPass(_ vm: TabsViewModel) {
+        let later = Date().addingTimeInterval(ClosedTabStack<TerminalTab>.holdDuration + 1)
+        vm.now = { later }
+        vm.releaseExpiredClosedTabs()
+    }
+
     @Test func closeTabClosesTheRemovedSession() {
         let vm = TabsViewModel(store: Self.seededStore(cwds: ["/tmp", "/tmp"]), sessionFactory: Self.shellOnly)
         let victim = vm.tabs[1]
         let survivor = vm.tabs[0]
         let victimSession = victim.session
         vm.closeTab(victim.id)
+        Self.letHoldPass(vm)
         #expect(victimSession?.isClosed == true)
         #expect(victim.session == nil)   // released, see closingATabReleasesItsSession
         #expect(survivor.session?.isClosed == false)
@@ -277,6 +287,7 @@ struct TabsViewModelTests {
         let removed = [vm.tabs[0], vm.tabs[2]]
         let removedSessions = removed.compactMap(\.session)
         vm.closeOtherTabs(keeping: keeper.id)
+        Self.letHoldPass(vm)
         #expect(removedSessions.count == 2)
         #expect(removedSessions.allSatisfy { $0.isClosed })
         #expect(removed.allSatisfy { $0.session == nil })
@@ -412,6 +423,7 @@ struct TabsViewModelTests {
         #expect(store.savedStates.last?.tabs.map(\.workingDirectory) == ["/tmp", "/private/tmp"])
         let session = try #require(unopened.session)
         vm.closeTab(unopened.id)
+        Self.letHoldPass(vm)
         #expect(session.isClosed)
         session.start()                     // closed: never starts afterwards
         #expect(!session.isStarted)

@@ -37,6 +37,7 @@ struct ContentView: View {
     @AppStorage(AppSettings.Keys.welcomed) private var hasWelcomed: Bool = false
     @AppStorage(AppSettings.Keys.leftSidebarCollapsed) private var tabSidebarCollapsed: Bool = false
     @AppStorage(AppSettings.Keys.tabPlacement) private var tabPlacement: TabPlacement = .sidebar
+    @AppStorage(AppSettings.Keys.groupTabsByStatus) private var groupsTabsByStatus = true
     /// What the split view shows; follows the two settings above.
     @State private var splitVisibility: NavigationSplitViewVisibility = Self.visibility(
         placement: TabPlacement(rawValue: UserDefaults.standard.string(forKey: AppSettings.Keys.tabPlacement) ?? "") ?? .sidebar,
@@ -76,7 +77,8 @@ struct ContentView: View {
                 onShowOverview: { activeSheet = .overview },
                 onRename: { tabs.renameTab(id: $0, to: $1) },
                 onMove: { tabs.moveTabs(fromOffsets: $0, toOffset: $1) },
-                onCloseOthers: { app.closeOtherTabs(keeping: $0) }
+                onCloseOthers: { app.closeOtherTabs(keeping: $0) },
+                groupsByStatus: groupsTabsByStatus
             )
             // With the tabs on top the hidden column is pinned to its ideal
             // width: a drag at the window's edge (snapped shut at once) left
@@ -102,10 +104,13 @@ struct ContentView: View {
                         onReactivate: { app.focusActiveTerminal() },
                         onClose: { app.closeTab($0) },
                         onRename: { tabs.renameTab(id: $0, to: $1) },
-                        onMoveTab: { tabs.moveTab($0, by: $1) },
+                        onMoveTab: { id, step, groups in
+                            groups.map { tabs.moveTabWithinStatusGroup(id, by: step, groups: $0) } ?? tabs.moveTab(id, by: step)
+                        },
                         onCloseOthers: { app.closeOtherTabs(keeping: $0) },
                         onNewTab: { tabs.openEmptyTab() },
-                        onShowOverview: { activeSheet = .overview }
+                        onShowOverview: { activeSheet = .overview },
+                        groupsByStatus: groupsTabsByStatus
                     )
                 }
                 GeometryReader { detail in
@@ -324,6 +329,8 @@ struct ContentView: View {
             if let id = tabs.activeTabID { app.closeTab(id) }
         case .closeOtherTabs:
             app.closeOtherTabs()
+        case .reopenClosedTab:
+            if app.reopenClosedTab() { tabRevealRequest += 1 }
         case .clear:
             tabs.activeSession?.clearScreen()
         case .interrupt:
@@ -345,8 +352,9 @@ struct ContentView: View {
             PanelSwitch.select(item, showsInspector: $showsInspector, panelTab: $panelTab,
                                drawer: app.drawer, directory: app.activeDirectory)
         case .switchToTab(let n):
-            if tabs.tabs.indices.contains(n - 1) {
-                tabs.select(tabs.tabs[n - 1].id)
+            let shown = tabs.displayedTabs(groupedByStatus: groupsTabsByStatus)
+            if shown.indices.contains(n - 1) {
+                tabs.select(shown[n - 1].id)
                 tabRevealRequest += 1
             }
         case .nextWaitingTab:
@@ -364,8 +372,10 @@ private struct TerminalsStackContainer: View {
     let sessionList: SessionListViewModel
 
     var body: some View {
+        // Closed tabs held for Reopen Closed Tab too: their terminals stay
+        // in the window (hidden), never torn down or resized meanwhile.
         TerminalsStack(
-            tabs: tabs.tabs,
+            tabs: tabs.hostedTabs,
             activeTabID: tabs.activeTabID,
             recentProjects: sessionList.projects,
             onPickFolder: { tabID, path in tabs.configure(tabID, withDirectory: path) },

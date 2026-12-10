@@ -40,6 +40,8 @@ enum AppSettings {
         static let terminalFontSize = "terminalFontSize"
         static let leftSidebarCollapsed = "leftSidebarCollapsed"
         static let tabPlacement = "tabPlacement"   // TabPlacement: "sidebar" / "top"
+        /// Group Tabs by Status (Settings > General, View menu): on by default.
+        static let groupTabsByStatus = "groupTabsByStatus"
         static let inspectorVisible = "inspectorVisible"
         static let panelTab = "panelTab"   // "claude" / "git": the right panel's tab
         static let drawerWidth = "drawerWidth"   // Files / Changes drawer, points
@@ -61,12 +63,20 @@ enum AppSettings {
         Keys.terminalFontSize: 12.0,
         Keys.leftSidebarCollapsed: false,
         Keys.tabPlacement: TabPlacement.sidebar.rawValue,
+        Keys.groupTabsByStatus: true,
         Keys.inspectorVisible: true,
         Keys.welcomed: false
     ]
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: defaults)
+    }
+
+    /// Tabs grouped Needs You / Working / Idle (sidebar sections, top bar
+    /// order); ⌘1-9 and Next Tab Waiting follow the order shown.
+    static var groupTabsByStatus: Bool {
+        get { UserDefaults.standard.bool(forKey: Keys.groupTabsByStatus) }
+        set { UserDefaults.standard.set(newValue, forKey: Keys.groupTabsByStatus) }
     }
 
     static var autoStartClaude: Bool {
@@ -174,6 +184,7 @@ enum MenuTabAction {
     case newTab
     case closeTab
     case closeOtherTabs
+    case reopenClosedTab
     case clear, interrupt
     case switchToTab(Int)   // 1-based index
     case nextWaitingTab

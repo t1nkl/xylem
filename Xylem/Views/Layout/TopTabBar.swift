@@ -37,11 +37,16 @@ struct TopTabBar: View {
     var onReactivate: () -> Void = {}
     var onClose: (TerminalTab.ID) -> Void = { _ in }
     var onRename: (TerminalTab.ID, String) -> Void = { _, _ in }
-    /// One step left (-1) or right (+1); false when nothing moved.
-    var onMoveTab: (TerminalTab.ID, Int) -> Bool = { _, _ in false }
+    /// One step left (-1) or right (+1); false when nothing moved. With
+    /// the tabs grouped, the groups to step within (as the drag began);
+    /// nil otherwise.
+    var onMoveTab: (TerminalTab.ID, Int, [TerminalTab.ID: TabStatusGroup]?) -> Bool = { _, _, _ in false }
     var onCloseOthers: (TerminalTab.ID) -> Void = { _ in }
     var onNewTab: () -> Void = {}
     var onShowOverview: () -> Void = {}
+    /// View > Group Tabs by Status: Needs You, Working, Idle in that order,
+    /// a thin line between the groups (no labels).
+    var groupsByStatus = false
 
     static let height: CGFloat = 56
     static let tabWidth: CGFloat = 200
@@ -55,6 +60,9 @@ struct TopTabBar: View {
     @State private var draggedID: TerminalTab.ID?
     @State private var dragOffset: CGFloat = 0
     @State private var consumedTranslation: CGFloat = 0
+    /// Each tab's status group when the drag began: a tab whose status
+    /// changes mid-drag keeps its place until the drag ends.
+    @State private var dragGroups: [TerminalTab.ID: TabStatusGroup] = [:]
     /// For the vertical wheel: where the row is scrolled to and how far it
     /// can go, in a plain box so geometry reports don't re-render the bar
     /// (a wheel step itself does, through `scrollPosition`).
@@ -65,8 +73,16 @@ struct TopTabBar: View {
         HStack(spacing: Self.spacing) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
+                    let items = barItems
                     HStack(spacing: Self.spacing) {
-                        ForEach(tabs) { tab in
+                        ForEach(items) { item in
+                          switch item {
+                          case .divider:
+                            Rectangle()
+                                .fill(AppTheme.Colors.divider)
+                                .frame(width: 1, height: 30)
+                                .padding(.horizontal, 4)
+                          case .tab(let tab):
                             let isDragged = tab.id == draggedID
                             TopTab(
                                 tab: tab,
@@ -85,8 +101,13 @@ struct TopTabBar: View {
                             .offset(x: isDragged ? dragOffset : 0)
                             .zIndex(isDragged ? 1 : 0)
                             .id(tab.id)
+                          }
                         }
                     }
+                    // Tabs changing groups slide over; during a drag the
+                    // steps keep the drag's own timing (`dragChanged`).
+                    .animation(draggedID == nil ? .snappy(duration: 0.25) : .easeInOut(duration: 0.15),
+                               value: groupsByStatus ? items.map(\.id) : [])
                     // 4 + the scroll view's 1 below = 5 above the tabs, as below.
                     .padding(.top, 4)
                     .padding(.bottom, 5)
@@ -136,6 +157,18 @@ struct TopTabBar: View {
         }
     }
 
+    /// The tabs in the bar's order, with a line between status groups.
+    private var barItems: [BarItem] {
+        guard groupsByStatus else { return tabs.map(BarItem.tab) }
+        let sections = TabStatusGroup.sections(tabs) { dragGroups[$0.id] ?? TabStatusGroup.of($0.statusGroupSignals) }
+        var items: [BarItem] = []
+        for (index, section) in sections.enumerated() {
+            if index > 0 { items.append(.divider(section.group)) }
+            items += section.items.map(BarItem.tab)
+        }
+        return items
+    }
+
     private func reveal(_ id: TerminalTab.ID?, with proxy: ScrollViewProxy, animated: Bool) {
         guard let id, draggedID == nil else { return }
         // On the next turn: a tab that was just added has no frame yet.
@@ -155,6 +188,9 @@ struct TopTabBar: View {
         if draggedID != id {
             draggedID = id
             consumedTranslation = 0
+            if groupsByStatus {
+                dragGroups = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, TabStatusGroup.of($0.statusGroupSignals)) })
+            }
         }
         let slot = Self.tabWidth + Self.spacing
         let offset = translation - consumedTranslation
@@ -170,7 +206,7 @@ struct TopTabBar: View {
             var remaining = offset
             while abs(remaining) > slot / 2 {
                 let step = remaining > 0 ? 1 : -1
-                guard onMoveTab(id, step) else { break }
+                guard onMoveTab(id, step, groupsByStatus ? dragGroups : nil) else { break }
                 consumedTranslation += CGFloat(step) * slot
                 remaining -= CGFloat(step) * slot
             }
@@ -182,9 +218,23 @@ struct TopTabBar: View {
         withAnimation(.easeOut(duration: 0.15)) { dragOffset = 0 }
         draggedID = nil
         consumedTranslation = 0
+        dragGroups = [:]
         // The keyboard belongs to the terminal (the terminals' stack was
         // reordered under it).
         onReactivate()
+    }
+}
+
+private enum BarItem: Identifiable {
+    case tab(TerminalTab)
+    /// Before the first tab of this group.
+    case divider(TabStatusGroup)
+
+    var id: String {
+        switch self {
+        case .tab(let tab): return tab.id.uuidString
+        case .divider(let group): return "divider-\(group)"
+        }
     }
 }
 

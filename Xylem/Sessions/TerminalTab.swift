@@ -67,6 +67,12 @@ final class TerminalTab: Identifiable {
     /// Claude finished or asks for input while the user was looking
     /// elsewhere; cleared when the tab is seen.
     var needsAttention: Bool = false
+    /// The tab needed the user (marked, or Claude finished or stopped while
+    /// it was on screen) and is still the active tab: Group Tabs by Status
+    /// keeps it in Needs You until the user moves on, so opening it doesn't
+    /// move its row. Set by ClaudeTabStateTracker; cleared by it and, the
+    /// moment another tab becomes active, by TabsViewModel.
+    var keepsNeedsYou: Bool = false
 
     init(
         id: UUID = UUID(),
@@ -181,6 +187,7 @@ final class TerminalTab: Identifiable {
         self.transcriptPath = nil
         self.claudeState = nil
         self.needsAttention = false
+        self.keepsNeedsYou = false
         self.permissionMode = nil
         self.runningBackgroundTasks = 0
     }

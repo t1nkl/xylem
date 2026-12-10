@@ -163,6 +163,7 @@ private struct GeneralSettingsView: View {
     @AppStorage(AppSettings.Keys.notifyWhenClaudeWaits) private var notifyWhenClaudeWaits: Bool = true
     @AppStorage(AppSettings.Keys.confirmQuitWhileClaudeWorks) private var confirmQuit: Bool = true
     @AppStorage(AppSettings.Keys.tabPlacement) private var tabPlacement: TabPlacement = .sidebar
+    @AppStorage(AppSettings.Keys.groupTabsByStatus) private var groupTabsByStatus: Bool = true
 
     var body: some View {
         Form {
@@ -178,6 +179,7 @@ private struct GeneralSettingsView: View {
                 Text("Above the terminal, the terminal gets the sidebar's width; hover a tab to see its whole prompt.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("Group tabs by status: Needs You, Working, Idle", isOn: $groupTabsByStatus)
             }
         }
         .formStyle(.grouped)

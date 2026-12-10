@@ -26,12 +26,27 @@ final class TabsViewModel {
             // Restored tabs wait for this: their shell and claude start the
             // first time the tab is shown.
             if let activeTab { startIfNeeded(activeTab) }
+            // Group Tabs by Status keeps a tab in Needs You only while it is
+            // the active one; the state tracker would let go a tick later.
+            if oldValue != activeTabID, let left = hostedTabs.first(where: { $0.id == oldValue }), left.keepsNeedsYou {
+                left.keepsNeedsYou = false
+            }
             schedulePersist()
         }
     }
     /// Restored tabs whose start waits for the open-elsewhere check, by tab.
     /// Internal for tests (they await the task).
     @ObservationIgnored private(set) var pendingStarts: [TerminalTab.ID: Task<Void, Never>] = [:]
+    /// Closed tabs that can still be reopened: out of the list, programs
+    /// still running (ClosedTabStack). Observed by Reopen Closed Tab and the
+    /// terminal stack, which keeps their views in the window.
+    private(set) var closedTabs = ClosedTabStack<TerminalTab>()
+    /// The hold's clock (replaced in tests): monotonic and running through sleep, so setting
+    /// the system clock back never keeps a closed tab alive.
+    @ObservationIgnored var now: () -> Date = {
+        Date(timeIntervalSinceReferenceDate: Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000)
+    }
+    @ObservationIgnored private var releaseScheduled = false
 
     private let store: TabsStateStoring
     private let sessionFactory: TerminalSessionFactory
@@ -74,6 +89,12 @@ final class TabsViewModel {
         activeTab?.session
     }
 
+    /// Every tab whose terminal lives in the window: the list, then the
+    /// closed tabs still held for Reopen Closed Tab (never shown).
+    var hostedTabs: [TerminalTab] {
+        tabs + closedTabs.entries.map(\.item)
+    }
+
     // MARK: - Tab lifecycle
 
     /// The first tab after `active` (wrapping around, the active one last
@@ -91,6 +112,13 @@ final class TabsViewModel {
             if case .needsInput = tab.claudeState { return tab.id }
         }
         return nil
+    }
+
+    /// The tabs in the order they are drawn: grouped by status when Group
+    /// Tabs by Status is on (⌘1-9 and Next Tab Waiting follow it).
+    func displayedTabs(groupedByStatus: Bool) -> [TerminalTab] {
+        guard groupedByStatus else { return tabs }
+        return TabStatusGroup.sections(tabs) { TabStatusGroup.of($0.statusGroupSignals) }.flatMap(\.items)
     }
 
     func select(_ id: TerminalTab.ID) {
@@ -121,13 +149,15 @@ final class TabsViewModel {
         return tab
     }
 
+    /// Closes a tab. One with a shell is held for Reopen Closed Tab first
+    /// (ClosedTabStack); a picker goes at once.
     func closeTab(_ id: TerminalTab.ID) {
         guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let removed = tabs.remove(at: index)
-        discard(removed)
         if activeTabID == id {
             activeTabID = tabs[max(0, index - 1)].id
         }
+        hold([(removed, index)])
     }
 
     /// Closes every tab except the one with `keepID`. If `keepID` is nil,
@@ -135,10 +165,68 @@ final class TabsViewModel {
     func closeOtherTabs(keeping keepID: TerminalTab.ID? = nil) {
         let keeper = keepID ?? activeTabID
         guard let keeper, tabs.contains(where: { $0.id == keeper }) else { return }
-        let removed = tabs.filter { $0.id != keeper }
+        let removed = tabs.enumerated().filter { $0.element.id != keeper }.map { ($0.element, $0.offset) }
         tabs = tabs.filter { $0.id == keeper }
         activeTabID = keeper
-        for tab in removed { discard(tab) }
+        hold(removed)
+    }
+
+    /// Puts the newest closed tab still held back where it was, as it was,
+    /// and shows it. False (nothing to reopen) when none is.
+    @discardableResult
+    func reopenClosedTab() -> Bool {
+        releaseExpiredClosedTabs()
+        guard let entry = closedTabs.pop(now: now()) else { return false }
+        restore(entry)
+        return true
+    }
+
+    /// Lets go of closed tabs whose hold has passed: their programs end now.
+    func releaseExpiredClosedTabs() {
+        let time = now()
+        guard closedTabs.entries.contains(where: { ClosedTabStack<TerminalTab>.hasExpired($0, now: time) }) else { return }
+        for tab in closedTabs.removeExpired(now: time) { discard(tab) }
+    }
+
+    /// Checks the held tabs once a second while there are any, so the clock
+    /// stepping back (or a timer that fired early) never leaves one running.
+    private func scheduleClosedTabRelease() {
+        guard !releaseScheduled else { return }
+        releaseScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.releaseScheduled = false
+            self.releaseExpiredClosedTabs()
+            if !self.closedTabs.isEmpty { self.scheduleClosedTabRelease() }
+        }
+    }
+
+    /// Closed tabs wait in `closedTabs` with everything running; their
+    /// terminals stay in the window (`hostedTabs`), hidden. Pickers have
+    /// nothing to keep.
+    private func hold(_ removed: [(tab: TerminalTab, index: Int)]) {
+        let kept = removed.filter { !$0.tab.isPicker }
+        // Not the active tab any more (a reopen makes it active again).
+        for (tab, _) in kept where tab.keepsNeedsYou { tab.keepsNeedsYou = false }
+        for (tab, _) in removed where tab.isPicker { discard(tab) }
+        guard !kept.isEmpty else { return }
+        let overflow = closedTabs.push(closedTogether: kept.map { (item: $0.tab, index: $0.index) }, at: now())
+        for tab in overflow { discard(tab) }
+        scheduleClosedTabRelease()
+    }
+
+    private func restore(_ entry: ClosedTabStack<TerminalTab>.Entry) {
+        tabs.insert(entry.item, at: min(entry.index, tabs.count))
+        activeTabID = entry.item.id
+    }
+
+    /// A held closed tab that has `matches`: reopened instead of starting a
+    /// second shell (and claude) on its folder or session. Nil when none.
+    private func reopenHeldTab(where matches: (TerminalTab) -> Bool) -> TerminalTab? {
+        guard closedTabs.entries.contains(where: { matches($0.item) }),
+              let entry = closedTabs.remove(where: matches) else { return nil }
+        restore(entry)
+        return entry.item
     }
 
     /// Tabs whose claude never started: launched with claude, at a shell
@@ -191,7 +279,8 @@ final class TabsViewModel {
     /// Claude sessions bound to tabs other than `tabID`; continuing one of
     /// them in a second tab would put two claude processes on one file.
     func boundSessionIDs(except tabID: TerminalTab.ID? = nil) -> Set<String> {
-        Set(tabs.filter { $0.id != tabID }.compactMap(\.claudeSessionID))
+        // A held closed tab's claude still writes to its session.
+        Set(hostedTabs.filter { $0.id != tabID }.compactMap(\.claudeSessionID))
     }
 
     /// The hooks moved a tab to another session (`/clear`, `/resume`):
@@ -244,6 +333,25 @@ final class TabsViewModel {
         return true
     }
 
+    /// `moveTab(_:by:)` for the tabs grouped by status: one step past the
+    /// next tab of the same group (tabs of other groups between them stay
+    /// put); false at the group's edge. `groups` overrides a tab's group
+    /// (the top bar keeps the groups a drag started with).
+    @discardableResult
+    func moveTabWithinStatusGroup(_ id: TerminalTab.ID, by step: Int,
+                                  groups: [TerminalTab.ID: TabStatusGroup] = [:]) -> Bool {
+        func groupOf(_ tab: TerminalTab) -> TabStatusGroup { groups[tab.id] ?? TabStatusGroup.of(tab.statusGroupSignals) }
+        guard step == 1 || step == -1, let tab = tabs.first(where: { $0.id == id }) else { return false }
+        let group = groupOf(tab)
+        let members = tabs.filter { groupOf($0) == group }.map(\.id)
+        guard let index = members.firstIndex(of: id), members.indices.contains(index + step),
+              let move = TabStatusGroup.listMove(in: tabs.map(\.id), section: members, offsets: [index],
+                                                 destination: step > 0 ? index + 2 : index - 1)
+        else { return false }
+        moveTabs(fromOffsets: move.offsets, toOffset: move.destination)
+        return true
+    }
+
     // MARK: - Tab configuration
 
     /// Configure a picker tab with a working directory and kick off a Claude
@@ -255,8 +363,20 @@ final class TabsViewModel {
     ) {
         guard let tab = tabs.first(where: { $0.id == tabID }) else { return }
         guard case .picker = tab.state else { return }
+        // Its closed tab is still held: that one comes back (as Directories
+        // and Open Folder do), in the picker's place.
+        let target = Self.canonical(directory)
+        if let index = tabs.firstIndex(where: { $0.id == tabID }),
+           let held = reopenHeldTab(where: { $0.workingDirectory.map(Self.canonical) == target }) {
+            var list = tabs.filter { $0.id != tabID && $0 !== held }
+            list.insert(held, at: min(index, list.count))
+            tabs = list
+            discard(tab)
+            return
+        }
         let name = (directory as NSString).lastPathComponent
-        let openElsewhere = tabs.contains { $0.id != tabID && $0.workingDirectory == directory }
+        // A held closed tab's claude still runs in the folder too.
+        let openElsewhere = hostedTabs.contains { $0.id != tabID && $0.workingDirectory == directory }
         let session = sessionFactory.makeProjectSession(
             tabID: tabID,
             title: name,
@@ -289,9 +409,14 @@ final class TabsViewModel {
             activeTabID = existing.id
             return existing
         }
+        // On a New Tab screen `configure` brings a held tab of this folder
+        // back in the picker's place; otherwise it returns to its own.
         if let picker = activeTab, case .picker = picker.state {
             configure(picker.id, withDirectory: directory, autoStartClaude: autoStartClaude)
-            return picker
+            return activeTab ?? picker
+        }
+        if let held = reopenHeldTab(where: { $0.workingDirectory.map(Self.canonical) == target }) {
+            return held
         }
         // No tab has this directory (checked above), so continuing its last
         // session can't collide with another claude on the same file.
@@ -316,6 +441,9 @@ final class TabsViewModel {
         if let open = tabs.first(where: { $0.claudeSessionID == session.id }) {
             activeTabID = open.id
             return open
+        }
+        if let held = reopenHeldTab(where: { $0.claudeSessionID == session.id }) {
+            return held
         }
         let title = session.title.isEmpty ? session.id : session.title
         let picker = activeTab.flatMap { tab -> TerminalTab? in
@@ -412,8 +540,11 @@ final class TabsViewModel {
                 tab.pendingFork = SessionFork(original: resumed, fork: launch.sessionID)
                 self?.schedulePersist()
             }
-            session.start()
             self?.pendingStarts[session.id] = nil  // the session id is its tab id
+            // Closed meanwhile (held for Reopen Closed Tab): it starts when
+            // it is shown again, not while closed.
+            guard self?.tabs.contains(where: { $0 === tab }) == true else { return }
+            session.start()
         }
     }
 

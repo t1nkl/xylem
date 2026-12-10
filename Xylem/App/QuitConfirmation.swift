@@ -109,7 +109,7 @@ struct CloseTabConfirmation: Equatable {
 
     var message: String {
         let list = tabs.count == 1 ? "" : tabs.map { "\($0.title): \($0.tasks)" }.joined(separator: "\n") + "\n"
-        return list + "Counted when Claude last replied. Closing ends them now; the session itself can be resumed later."
+        return list + "Counted when Claude last replied. Closing ends them within a minute (Reopen Closed Tab brings the tab back until then); the session itself can be resumed later."
     }
 
     @MainActor

@@ -31,6 +31,11 @@ enum AppCommands {
             PaletteCommand(id: "close-tab", title: "Close Tab", subtitle: nil,
                            keywords: ["close", "tab"], icon: "xmark.square", shortcut: "⌘W",
                            run: { if let id = tabs.activeTabID { app.closeTab(id) } }),
+            PaletteCommand(id: "reopen-closed-tab", title: "Reopen Closed Tab",
+                           subtitle: "Bring back a tab closed in the last minute, still running",
+                           keywords: ["reopen", "undo", "closed", "restore", "tab"], icon: "arrow.uturn.backward.square",
+                           shortcut: HotkeyStore.binding(for: .reopenClosedTab).display,
+                           run: { app.reopenClosedTab() }),
             PaletteCommand(id: "next-waiting-tab", title: "Next Tab Waiting for You",
                            subtitle: "A tab where Claude finished, asks for permission or stopped on an error",
                            keywords: ["next", "waiting", "attention", "permission", "finished", "unread", "tab"],
@@ -76,6 +81,17 @@ enum AppCommands {
                            keywords: ["refresh", "reload", "sidebar"], icon: "arrow.clockwise", shortcut: nil,
                            run: { app.refreshSidebar() })
         ]
+
+        do {
+            let grouped = AppSettings.groupTabsByStatus
+            commands.append(PaletteCommand(
+                id: "group-tabs-by-status", title: grouped ? "Stop Grouping Tabs by Status" : "Group Tabs by Status",
+                subtitle: "Tabs in groups: Needs You, Working, Idle",
+                keywords: ["group", "status", "sections", "sort", "waiting", "working", "tabs"],
+                icon: "rectangle.3.group", shortcut: nil,
+                run: { AppSettings.groupTabsByStatus = !grouped }
+            ))
+        }
 
         if app.worktreeBaseDirectory != nil {
             commands.append(PaletteCommand(

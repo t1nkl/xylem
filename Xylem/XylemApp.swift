@@ -75,6 +75,7 @@ struct XylemApp: App {
             // inspector one does nothing with the custom right panel.
             CommandGroup(replacing: .sidebar) {
                 TabListMenuItem()
+                GroupTabsByStatusMenuItem()
                 RightPanelMenuItem()
                 Divider()
                 Button("Claude Panel") { post(.rail(.claude)) }
@@ -136,6 +137,10 @@ struct XylemApp: App {
                         .keyboardShortcut(HotkeyStore.shortcut(for: .closeTab))
                     Button("Close Other Tabs") { post(.closeOtherTabs) }
                         .keyboardShortcut(HotkeyStore.shortcut(for: .closeOtherTabs))
+                    // Always enabled, like Next Tab Waiting for You: a beep when
+                    // nothing is held.
+                    Button("Reopen Closed Tab") { post(.reopenClosedTab) }
+                        .keyboardShortcut(HotkeyStore.shortcut(for: .reopenClosedTab))
                     Divider()
                     Button("Next Tab Waiting for You") { post(.nextWaitingTab) }
                         .keyboardShortcut(HotkeyStore.shortcut(for: .nextWaitingTab))
@@ -210,6 +215,16 @@ private struct RightPanelMenuItem: View {
     var body: some View {
         Button(showsPanel ? "Hide Claude / Git Panel" : "Show Claude / Git Panel") { showsPanel.toggle() }
             .keyboardShortcut(HotkeyStore.shortcut(for: .togglePanel))
+    }
+}
+
+/// View > Group Tabs by Status: the tabs in sections (Needs You, Working,
+/// Idle) in the sidebar, in that order with a line between in the top bar.
+private struct GroupTabsByStatusMenuItem: View {
+    @AppStorage(AppSettings.Keys.groupTabsByStatus) private var groups = true
+
+    var body: some View {
+        Toggle("Group Tabs by Status", isOn: $groups)
     }
 }
 

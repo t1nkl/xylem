@@ -137,7 +137,10 @@ final class ClaudeTabStateTracker {
         self.accountConfigFile = accountConfigFile
     }
 
-    func refresh(tabs: [TerminalTab], activeTabID: UUID?, appIsActive: Bool, now: Date = Date()) async {
+    /// `heldTabIDs`: tabs whose claude still runs out of the list (closed,
+    /// held for Reopen Closed Tab): their event files stay.
+    func refresh(tabs: [TerminalTab], heldTabIDs: Set<UUID> = [], activeTabID: UUID?, appIsActive: Bool,
+                 now: Date = Date()) async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
@@ -148,22 +151,27 @@ final class ClaudeTabStateTracker {
         ticksSincePrune += 1
         let prune = ticksSincePrune >= 60
         if prune { ticksSincePrune = 0 }
-        let reads = await Self.read(queries, in: eventsDirectory, pruneKeeping: prune ? Set(tabs.map(\.id)) : nil)
+        let reads = await Self.read(queries, in: eventsDirectory, pruneKeeping: prune ? Set(tabs.map(\.id)).union(heldTabIDs) : nil)
         await checkAccount(now: now)
-        apply(reads: reads, tabs: tabs, activeTabID: activeTabID, appIsActive: appIsActive, now: now)
+        apply(reads: reads, tabs: tabs, heldTabIDs: heldTabIDs, activeTabID: activeTabID,
+              appIsActive: appIsActive, now: now)
     }
 
     /// The tab is on screen now: drop its mark right away instead of on
     /// the next tick.
     func markSeen(_ tab: TerminalTab) {
-        if tab.needsAttention { tab.needsAttention = false }
+        if tab.needsAttention {
+            tab.needsAttention = false
+            if !tab.keepsNeedsYou { tab.keepsNeedsYou = true }
+        }
         attentionSince[tab.id] = nil
         // AppModel withdraws the banner; which event it was for is kept, so
         // the same event never announces again.
         bannerShown.remove(tab.id)
     }
 
-    private func apply(reads: [Read], tabs: [TerminalTab], activeTabID: UUID?, appIsActive: Bool, now: Date) {
+    private func apply(reads: [Read], tabs: [TerminalTab], heldTabIDs: Set<UUID>, activeTabID: UUID?,
+                       appIsActive: Bool, now: Date) {
         let byID = Dictionary(reads.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var bindingChanged = false
 
@@ -262,11 +270,19 @@ final class ClaudeTabStateTracker {
             let attention = state.map {
                 ClaudeTabState.attention(previous: tab.needsAttention, from: old, to: $0, isSeen: seen)
             } ?? false
+            let hadAttention = tab.needsAttention
             if tab.needsAttention != attention { tab.needsAttention = attention }
+            let keeps = TabStatusGroup.keepsNeedsYou(
+                previous: tab.keepsNeedsYou, hadAttention: hadAttention,
+                from: old, to: state, isActive: tab.id == activeTabID)
+            if tab.keepsNeedsYou != keeps { tab.keepsNeedsYou = keeps }
             announceIfNeeded(tab, state: state, event: events[tab.id], attention: attention, seen: seen, now: now)
         }
 
-        let live = Set(tabs.map(\.id))
+        // Held closed tabs keep what is known about them for a reopen (no
+        // second banner for an event already announced); only listed tabs
+        // are updated.
+        let live = Set(tabs.map(\.id)).union(heldTabIDs)
         events = events.filter { live.contains($0.key) }
         eventMtimes = eventMtimes.filter { live.contains($0.key) }
         statusMtimes = statusMtimes.filter { live.contains($0.key) }

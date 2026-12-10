@@ -164,7 +164,8 @@ final class AppModel {
     }
 
     func refreshClaudeStates() async {
-        await claudeStates.refresh(tabs: tabs.tabs, activeTabID: tabs.activeTabID, appIsActive: NSApp.isActive)
+        await claudeStates.refresh(tabs: tabs.tabs, heldTabIDs: Set(tabs.closedTabs.entries.map(\.item.id)),
+                                   activeTabID: tabs.activeTabID, appIsActive: NSApp.isActive)
     }
 
     /// Visible = on screen and not fully covered (occlusion), so a visible
@@ -220,7 +221,8 @@ final class AppModel {
     /// there is none.
     @discardableResult
     func selectNextWaitingTab() -> Bool {
-        guard let id = TabsViewModel.nextWaitingTab(in: tabs.tabs, after: tabs.activeTabID) else {
+        let order = tabs.displayedTabs(groupedByStatus: AppSettings.groupTabsByStatus)
+        guard let id = TabsViewModel.nextWaitingTab(in: order, after: tabs.activeTabID) else {
             NSSound.beep()
             return false
         }
@@ -236,6 +238,8 @@ final class AppModel {
         let closing = tabs.tabs.filter { $0.id == id }
         if let confirmation = CloseTabConfirmation(closing: closing), !confirmation.ask() { return }
         tabs.closeTab(id)
+        // A banner would open a tab that is no longer in the list.
+        attentionNotifier.withdraw(tabID: id)
     }
 
     /// Closes every tab but `keepID` (the active one when nil), asking first
@@ -245,6 +249,21 @@ final class AppModel {
         let closing = tabs.tabs.filter { $0.id != keeper }
         if let confirmation = CloseTabConfirmation(closing: closing), !confirmation.ask() { return }
         tabs.closeOtherTabs(keeping: keeper)
+        for tab in closing { attentionNotifier.withdraw(tabID: tab.id) }
+    }
+
+    /// Reopen Closed Tab: the newest closed tab still held comes back as it
+    /// was (its terminal never stopped) and takes the keyboard; false and a
+    /// beep when there is none.
+    @discardableResult
+    func reopenClosedTab() -> Bool {
+        guard tabs.reopenClosedTab() else {
+            NSSound.beep()
+            return false
+        }
+        activeTabSeen()
+        focusActiveTerminal()
+        return true
     }
 
     /// A pick in the tab list. The list takes the keyboard on click, so the

@@ -230,7 +230,7 @@ struct BackgroundTaskConfirmationTests {
         #expect(CloseTabConfirmation(closing: [tab("web")]) == nil)
         let one = try #require(CloseTabConfirmation(closing: [tab("api", tasks: 1), tab("web")]))
         #expect(one.title == "api has 1 background task running")
-        #expect(one.message == "Counted when Claude last replied. Closing ends them now; the session itself can be resumed later.")
+        #expect(one.message == "Counted when Claude last replied. Closing ends them within a minute (Reopen Closed Tab brings the tab back until then); the session itself can be resumed later.")
         let two = try #require(CloseTabConfirmation(closing: [tab("api", tasks: 2), tab("db", tasks: 1)]))
         #expect(two.title == "2 tabs have 3 background tasks running")
         #expect(two.message.hasPrefix("api: 2\ndb: 1\n"))

@@ -43,6 +43,8 @@ struct LeftTabSidebar: View {
     var onRename: (TerminalTab.ID, String) -> Void = { _, _ in }
     var onMove: (IndexSet, Int) -> Void = { _, _ in }
     var onCloseOthers: (TerminalTab.ID) -> Void = { _ in }
+    /// View > Group Tabs by Status: sections Needs You / Working / Idle.
+    var groupsByStatus = false
 
     @State private var searchQuery: String = ""
     /// Tab under the pointer: its row gets a faint fill (the active one
@@ -58,46 +60,72 @@ struct LeftTabSidebar: View {
         }
     }
 
+    /// `rows` for one list section; `move` gets offsets within `items`.
+    private func rows(_ items: [TerminalTab], moveFiltered isFiltering: Bool,
+                      move: @escaping (IndexSet, Int) -> Void) -> some View {
+        ForEach(items) { tab in
+            let isActive = tab.id == activeTabID
+            TabRow(
+                tab: tab,
+                isActive: isActive,
+                canClose: tabs.count > 1,
+                onSelect: { onSelect(tab.id) },
+                onReactivate: onReactivate,
+                onClose: {
+                    // The row leaves under the pointer: AppKit may
+                    // not send the exit that would clear its fill.
+                    if hoveredTabID == tab.id { hoveredTabID = nil }
+                    onClose(tab.id)
+                },
+                onRename: { onRename(tab.id, $0) },
+                onCloseOthers: { onCloseOthers(tab.id) },
+                onHover: { hovering in
+                    if hovering { hoveredTabID = tab.id } else if hoveredTabID == tab.id { hoveredTabID = nil }
+                }
+            )
+            .listRowBackground(
+                isActive ? AnyView(ActiveRowBackground())
+                    : hoveredTabID == tab.id ? AnyView(HoverRowBackground()) : nil
+            )
+        }
+        // Reordering a filtered list would drop into hidden slots.
+        .onMove(perform: isFiltering ? nil : { from, to in
+            hoveredTabID = nil
+            move(from, to)
+        })
+    }
+
     var body: some View {
         let visibleTabs = filteredTabs
         let isFiltering = !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty
         List {
-            Section("Tabs") {
-                ForEach(visibleTabs) { tab in
-                    let isActive = tab.id == activeTabID
-                    TabRow(
-                        tab: tab,
-                        isActive: isActive,
-                        canClose: tabs.count > 1,
-                        onSelect: { onSelect(tab.id) },
-                        onReactivate: onReactivate,
-                        onClose: {
-                            // The row leaves under the pointer: AppKit may
-                            // not send the exit that would clear its fill.
-                            if hoveredTabID == tab.id { hoveredTabID = nil }
-                            onClose(tab.id)
-                        },
-                        onRename: { onRename(tab.id, $0) },
-                        onCloseOthers: { onCloseOthers(tab.id) },
-                        onHover: { hovering in
-                            if hovering { hoveredTabID = tab.id } else if hoveredTabID == tab.id { hoveredTabID = nil }
+            if groupsByStatus {
+                let sections = TabStatusGroup.sections(visibleTabs) {
+                    TabStatusGroup.of($0.statusGroupSignals)
+                }
+                ForEach(sections, id: \.group) { section in
+                    Section {
+                        rows(section.items, moveFiltered: isFiltering) { from, to in
+                            guard let move = TabStatusGroup.listMove(
+                                in: tabs.map(\.id), section: section.items.map(\.id), offsets: from, destination: to)
+                            else { return }
+                            onMove(move.offsets, move.destination)
                         }
-                    )
-                    .listRowBackground(
-                        isActive ? AnyView(ActiveRowBackground())
-                            : hoveredTabID == tab.id ? AnyView(HoverRowBackground()) : nil
-                    )
+                    } header: {
+                        StatusSectionHeader(group: section.group, count: section.items.count)
+                    }
                 }
-                // Reordering a filtered list would drop into hidden slots.
-                .onMove(perform: isFiltering ? nil : { from, to in
-                    hoveredTabID = nil
-                    onMove(from, to)
-                })
-
-                if visibleTabs.isEmpty && isFiltering {
-                    Text("No matches")
-                        .foregroundStyle(.secondary)
+                // Rows changing sections slide instead of jumping. Keyed on
+                // the sections' contents, so nothing animates otherwise.
+                .animation(.snappy(duration: 0.25), value: sections.map { $0.items.map(\.id) })
+            } else {
+                Section("Tabs") {
+                    rows(visibleTabs, moveFiltered: isFiltering, move: onMove)
                 }
+            }
+            if visibleTabs.isEmpty && isFiltering {
+                Text("No matches")
+                    .foregroundStyle(.secondary)
             }
         }
         .listStyle(.sidebar)
@@ -323,6 +351,34 @@ struct TabTitleField<Content: View>: View {
         isEditing = false
         onRename(draft)
         onFinish()
+    }
+}
+
+/// A status section's header: its colour dot (the tab marks' colours),
+/// name and how many tabs it holds.
+private struct StatusSectionHeader: View {
+    let group: TabStatusGroup
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(group.title)
+            Text("\(count)")
+                .foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(group.title), \(count)")
+    }
+
+    private var color: Color {
+        switch group {
+        case .needsYou: return AppTheme.Colors.statusBlue
+        case .working: return AppTheme.Colors.statusBusy
+        case .idle: return AppTheme.Colors.statusGreen
+        }
     }
 }
 
