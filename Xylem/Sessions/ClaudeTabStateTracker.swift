@@ -48,8 +48,8 @@ final class ClaudeTabStateTracker {
     private nonisolated struct EventRead: Sendable {
         let mtime: Date
         let event: ClaudeTabEvent?
-        /// The tab's prompt marker (ClaudeHookBridge): when, which session.
-        let prompt: (time: Date, sessionID: String?)?
+        /// The tab's prompt marker (ClaudeHookBridge): when, which session, typed or not.
+        let prompt: ClaudeHookBridge.PromptMarker?
     }
 
     /// Whether the tab-event hooks report (Doctor). Equality-guarded.
@@ -105,6 +105,10 @@ final class ClaudeTabStateTracker {
     /// event file within a second goes unseen: for it every Stop announces
     /// once rather than a real turn going silent.
     @ObservationIgnored private var leavesPromptMarkers: Set<UUID> = []
+    /// Per tab: the main turn's Stop that waits for background agents,
+    /// while a question (an agent's permission prompt) took its place: once
+    /// answered, the wait goes on.
+    @ObservationIgnored private var agentWait: [UUID: ClaudeTabEvent] = [:]
     /// Per tab: the time of the turn event already seen interrupted (Esc).
     @ObservationIgnored private var interruptedTurn: [UUID: Date] = [:]
     @ObservationIgnored private var isRefreshing = false
@@ -198,13 +202,31 @@ final class ClaudeTabStateTracker {
                         bindingChanged = true
                     }
                     if id == tab.claudeSessionID {
-                        if event.carriesState { events[tab.id] = event }
-                        if let mode = event.permissionMode, tab.permissionMode != mode { tab.permissionMode = mode }
+                        if event.carriesState {
+                            if case .needsInput = event.kind {
+                                if let stored = events[tab.id], stored.waitsForAgents { agentWait[tab.id] = stored }
+                                // A prompt after that Stop (a hand-back the
+                                // event file no longer shows) started a new turn:
+                                // the question is that turn's, the wait is over.
+                                if let wait = agentWait[tab.id], let prompt = read.prompt,
+                                   prompt.time > wait.time, (prompt.sessionID ?? id) == id {
+                                    agentWait[tab.id] = nil
+                                }
+                            } else {
+                                agentWait[tab.id] = nil
+                            }
+                            events[tab.id] = event
+                        }
+                        // A subagent may run in its own permission mode and
+                        // keep its own transcript.
+                        if event.agentID == nil, let mode = event.permissionMode, tab.permissionMode != mode {
+                            tab.permissionMode = mode
+                        }
                         if let tasks = event.runningBackgroundTasks, tab.runningBackgroundTasks != tasks {
                             tab.runningBackgroundTasks = tasks
                         }
-                        if event.kind == .promptSubmitted { notePrompt(event.time, tab: tab.id) }
-                        if let path = event.transcriptPath, tab.transcriptPath != path {
+                        if event.kind == .promptSubmitted, event.isHumanPrompt { notePrompt(event.time, tab: tab.id) }
+                        if event.agentID == nil, let path = event.transcriptPath, tab.transcriptPath != path {
                             tab.transcriptPath = path
                         }
                     }
@@ -212,8 +234,9 @@ final class ClaudeTabStateTracker {
                 // After the binding moved (`/clear`), so its prompt counts.
                 if let prompt = read.prompt, prompt.time >= startedAt.addingTimeInterval(-1) {
                     leavesPromptMarkers.insert(tab.id)
-                    // A teammate's prompt (same tab id, its own session) isn't the user's.
-                    if prompt.sessionID == nil || prompt.sessionID == tab.claudeSessionID {
+                    // A teammate's prompt (same tab id, its own session) isn't the
+                    // user's, nor is a background agent handing back.
+                    if prompt.isHuman, prompt.sessionID == nil || prompt.sessionID == tab.claudeSessionID {
                         notePrompt(prompt.time, tab: tab.id)
                     }
                 }
@@ -243,14 +266,23 @@ final class ClaudeTabStateTracker {
 
             let old = tab.claudeState
             var state: ClaudeTabState?
-            if let event = events[tab.id] {
-                let resolved = ClaudeTabState.resolve(
+            if var event = events[tab.id] {
+                let activity = session.activity.snapshot()
+                var resolved = ClaudeTabState.resolve(
                     event: event,
-                    activity: session.activity.snapshot(),
+                    activity: activity,
                     now: now,
                     interrupted: interruptedTurn[tab.id] == event.time,
-                    previous: old
+                    previous: old,
+                    claudeExited: event.waitsForAgents && claudeExited(session)
                 )
+                // The question was answered and the agents are still out.
+                if resolved == .idle, let wait = agentWait.removeValue(forKey: tab.id) {
+                    event = wait
+                    events[tab.id] = wait
+                    resolved = ClaudeTabState.resolve(event: wait, activity: activity, now: now, previous: old,
+                                                      claudeExited: claudeExited(session))
+                }
                 // A turn seen to stop without a hook stays stopped.
                 if event.startsWork, resolved == .idle { interruptedTurn[tab.id] = event.time }
                 state = resolved
@@ -289,6 +321,7 @@ final class ClaudeTabStateTracker {
         lastEventAt = lastEventAt.filter { live.contains($0.key) }
         attentionSince = attentionSince.filter { live.contains($0.key) }
         interruptedTurn = interruptedTurn.filter { live.contains($0.key) }
+        agentWait = agentWait.filter { live.contains($0.key) }
         announcements = announcements.filter { live.contains($0.key) }
         bannerShown = bannerShown.filter { live.contains($0) }
         lastPromptAt = lastPromptAt.filter { live.contains($0.key) }
@@ -446,8 +479,16 @@ final class ClaudeTabStateTracker {
         notifier.announce(tabID: tab.id, title: tab.displayTitle, state: state, lastPrompt: tab.lastPrompt)
     }
 
+    /// The claude the tab launched with hooks is not in front, its shell is
+    /// (killed without a SessionEnd hook, or suspended). A few syscalls;
+    /// asked only while a Stop waits for background agents.
+    private func claudeExited(_ session: TerminalSession) -> Bool {
+        session.launchedWithHooks && session.shellIsInForeground
+    }
+
     private func reset(_ tab: TerminalTab) {
         events[tab.id] = nil
+        agentWait[tab.id] = nil
         lastEventAt[tab.id] = nil
         leavesPromptMarkers.remove(tab.id)
         if tab.claudeState != nil { tab.claudeState = nil }

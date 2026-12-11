@@ -25,7 +25,8 @@
 //  event, so a prompt followed within a second by a tool call or a Stop
 //  would never be seen. The marker's mtime and session tell whether the
 //  human typed a new prompt in the tab's own session (an agent-team
-//  teammate runs under the same tab id) since the last known Stop.
+//  teammate runs under the same tab id) since the last known Stop; its
+//  `prompt` tells a typed one from a background agent handing back.
 //
 //  The same settings set Claude Code's status line to a second script: it
 //  keeps the JSON Claude Code passes (model, effort, context; `effort.level`
@@ -259,14 +260,23 @@ nonisolated enum ClaudeHookBridge {
         return ClaudeTabEvent.parse(data, at: modified)
     }
 
-    /// The newest human prompt under the tab: when, and in which session
-    /// (nil for a marker without one, from a pre-release build).
-    static func lastPrompt(forTab id: UUID, in directory: URL = eventsDirectory) -> (time: Date, sessionID: String?)? {
+    /// The newest prompt submitted under the tab: when, in which session
+    /// (nil for a marker without one, from a pre-release build), and whether
+    /// the human typed it (not a background agent or task handing back).
+    static func lastPrompt(forTab id: UUID, in directory: URL = eventsDirectory) -> PromptMarker? {
         let url = promptMarker(forTab: id, in: directory)
         guard let time = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         else { return nil }
         let object = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        return (time, (object?["session_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        return PromptMarker(time: time,
+                            sessionID: (object?["session_id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                            isHuman: (object?["prompt"] as? String).map(UserPromptExtractor.isHumanPrompt) ?? true)
+    }
+
+    nonisolated struct PromptMarker: Equatable, Sendable {
+        let time: Date
+        let sessionID: String?
+        let isHuman: Bool
     }
 
     /// The tab's latest status line input and when it was written; nil

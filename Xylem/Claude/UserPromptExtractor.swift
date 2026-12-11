@@ -62,6 +62,24 @@ nonisolated enum UserPromptExtractor {
         "Another Claude session sent a message:"
     ]
 
+    /// How a UserPromptSubmit hook's `prompt` starts when Claude Code
+    /// submitted the turn itself: a background task handing back, a
+    /// background agent's report (`<agent-message from=…>`; its transcript
+    /// record starts "Another Claude session sent a message:"), an
+    /// agent-team message.
+    private static let selfSubmittedPrompts = [
+        "<task-notification",
+        "<agent-message",
+        "<teammate-message",
+        "Another Claude session sent a message:"
+    ]
+
+    /// Whether the `prompt` of a UserPromptSubmit hook is the human's.
+    static func isHumanPrompt(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !selfSubmittedPrompts.contains(where: trimmed.hasPrefix)
+    }
+
     static func clean(_ text: String) -> String? {
         var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }

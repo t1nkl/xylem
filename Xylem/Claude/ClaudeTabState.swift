@@ -22,9 +22,15 @@
 //  "needs input" ends when the user answers in that tab (keyboard input) or the
 //  next hook event arrives. A question dialog (AskUserQuestion) arrives as a
 //  permission prompt too. A turn an API error ended (StopFailure, sent
-//  instead of Stop) is "failed" until the next event. Output right after
-//  typing, a resize or a wheel report (Claude Code's fullscreen renderer
-//  redraws on each) is not counted (TerminalActivityMonitor).
+//  instead of Stop) is "failed" until the next event. A Stop while
+//  background agents still run is not the end: Claude Code shows "Waiting
+//  for N background agents to finish" and goes on by itself when each hands
+//  back (a turn of its own, `<agent-message …>` or `<task-notification>`),
+//  so the tab stays working; the agents' own tool calls arrive as hook
+//  events of the same session (with `agent_id`) and say nothing about the
+//  main turn. Output right after typing, a resize or a wheel report
+//  (Claude Code's fullscreen renderer redraws on each) is not counted
+//  (TerminalActivityMonitor).
 //
 //  Everything here is pure; the view model feeds it times and events.
 //
@@ -63,6 +69,14 @@ nonisolated struct ClaudeTabEvent: Equatable, Sendable {
     /// entries with status running or pending). Of the events Xylem
     /// subscribes to only Stop carries the list (2.1.332): nil on the others.
     var runningBackgroundTasks: Int? = nil
+    /// Of those, background agents (`type` subagent): Claude Code waits for
+    /// them and continues on its own (2.1.345). nil when the event has no list.
+    var runningBackgroundAgents: Int? = nil
+    /// The subagent the event comes from (`agent_id`); nil for the main thread.
+    var agentID: String? = nil
+    /// For UserPromptSubmit: whether the human typed it. Claude Code submits
+    /// its own turns too: a background agent or task handing back.
+    var isHumanPrompt = true
 
     /// Task statuses that still hold work the session would lose.
     static let liveTaskStatuses: Set<String> = ["running", "pending"]
@@ -96,12 +110,17 @@ nonisolated struct ClaudeTabEvent: Equatable, Sendable {
         }
         let sessionID = (object["session_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let transcript = (object["transcript_path"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let tasks = (object["background_tasks"] as? [Any]).map { list in
-            list.count(where: { (($0 as? [String: Any])?["status"] as? String).map(liveTaskStatuses.contains) ?? false })
+        let liveTasks = (object["background_tasks"] as? [Any]).map { list in
+            list.compactMap { $0 as? [String: Any] }
+                .filter { ($0["status"] as? String).map(liveTaskStatuses.contains) ?? false }
         }
         return ClaudeTabEvent(kind: kind, sessionID: sessionID, transcriptPath: transcript, time: time,
                               permissionMode: (object["permission_mode"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                              runningBackgroundTasks: tasks)
+                              runningBackgroundTasks: liveTasks?.count,
+                              runningBackgroundAgents: liveTasks?.count(where: { $0["type"] as? String == "subagent" }),
+                              agentID: (object["agent_id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                              isHumanPrompt: kind != .promptSubmitted
+                                  || ((object["prompt"] as? String).map(UserPromptExtractor.isHumanPrompt) ?? true))
     }
 
     /// The tab's claude moved to another session (`/clear`, `/resume`).
@@ -113,12 +132,21 @@ nonisolated struct ClaudeTabEvent: Equatable, Sendable {
     /// Whether the event replaces the tab's stored event. `idle_prompt`
     /// (~60 s at the prompt after a turn) says nothing new: kept, it would
     /// turn an idle tab (Esc, a denied permission) into "finished" and
-    /// announce it again.
+    /// announce it again. A subagent's tool calls neither: after the main
+    /// turn's Stop they would read as a new turn, then its silence as Esc.
+    /// A question from a subagent still waits for the user.
     var carriesState: Bool {
         switch kind {
         case .other, .idlePrompt: return false
-        default: return true
+        case .needsInput: return true
+        default: return agentID == nil
         }
+    }
+
+    /// The main turn ended while background agents still run: Claude Code
+    /// waits for them and goes on by itself.
+    var waitsForAgents: Bool {
+        kind == .stop && (runningBackgroundAgents ?? 0) > 0
     }
 
     /// A turn is running from this event on.
@@ -232,13 +260,18 @@ nonisolated enum ClaudeTabState: Equatable, Sendable {
 
     /// `interrupted`: this event's turn was already seen to stop without
     /// a hook (Esc) - it stays idle even after the tab loses focus.
-    /// `previous`: the state the last resolve gave.
+    /// `previous`: the state the last resolve gave. `claudeExited`: the
+    /// terminal is back at a shell prompt (claude killed without a
+    /// SessionEnd hook, or suspended with Ctrl+Z), so nothing shows the
+    /// wait for background agents: idle, not a turn that finished, and the
+    /// tab keeps its details for a claude brought back with `fg`.
     static func resolve(
         event: ClaudeTabEvent,
         activity: TerminalActivitySnapshot,
         now: Date,
         interrupted: Bool = false,
-        previous: ClaudeTabState? = nil
+        previous: ClaudeTabState? = nil,
+        claudeExited: Bool = false
     ) -> ClaudeTabState {
         // Where only the spinner tells working from done (after a Stop:
         // `/goal` going on; after an answer: the tool running), a resize or
@@ -266,6 +299,8 @@ nonisolated enum ClaudeTabState: Equatable, Sendable {
             // prompt is waiting with nothing new.
             return .idle
         case .stop:
+            // Background agents still running: Claude goes on when they hand back.
+            if event.waitsForAgents { return claudeExited ? .idle : .working }
             // `/goal` evaluating or continuing: the spinner is on.
             let after = event.time.addingTimeInterval(afterEventMargin)
             return activity.isStreaming(now: now, after: after) || spinnerMayBeHidden ? .working : .finished

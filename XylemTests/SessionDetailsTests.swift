@@ -62,6 +62,47 @@ struct HookEventDetailsTests {
         #expect(stop.kind == .stop)
     }
 
+    /// Shapes from Claude Code 2.1.345: a Stop while a background agent runs,
+    /// the agent's own tool calls, and the turn its hand-back starts.
+    @Test func backgroundAgentsTheirToolCallsAndHandBacks() throws {
+        let stop = try #require(event(#"""
+            {"hook_event_name":"Stop","session_id":"A","background_tasks":[
+             {"id":"a1","type":"subagent","status":"running","agent_type":"general-purpose"},
+             {"id":"b2","type":"shell","status":"running","command":"sleep 40"},
+             {"id":"a3","type":"subagent","status":"completed"}]}
+            """#))
+        #expect(stop.runningBackgroundTasks == 2)
+        #expect(stop.runningBackgroundAgents == 1)
+        #expect(stop.agentID == nil)
+        let shellOnly = try #require(event(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[{"type":"shell","status":"running"}]}"#))
+        #expect(shellOnly.runningBackgroundAgents == 0)
+        #expect(try #require(event(#"{"hook_event_name":"Stop","session_id":"A"}"#)).runningBackgroundAgents == nil)
+
+        let agentTool = try #require(event(#"{"hook_event_name":"PostToolUse","session_id":"A","agent_id":"a1","agent_type":"general-purpose"}"#))
+        #expect(agentTool.agentID == "a1")
+        #expect(!agentTool.carriesState)
+        #expect(try #require(event(#"{"hook_event_name":"PostToolUse","session_id":"A"}"#)).carriesState)
+        // An agent's question waits for the user: 2.1.345 sends it without
+        // agent_id, like the main thread's; with one it counts all the same.
+        #expect(try #require(event(#"{"hook_event_name":"Notification","session_id":"A","notification_type":"permission_prompt"}"#)).carriesState)
+        #expect(try #require(event(#"{"hook_event_name":"Notification","session_id":"A","agent_id":"a1","notification_type":"permission_prompt"}"#)).carriesState)
+
+        let handBack = try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"<task-notification>\\n<task-id>a1</task-id>"}"#))
+        #expect(!handBack.isHumanPrompt)
+        #expect(handBack.startsWork)
+        let message = try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"Another Claude session sent a message: <agent-message>"}"#))
+        #expect(!message.isHumanPrompt)
+        // What the hook really gets from a background agent (2.1.345).
+        let report = try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"<agent-message from=\"af53\">\n[Subagent hand-back] done"}"#))
+        #expect(!report.isHumanPrompt)
+        // The human's own text, even in a form the transcript cleaner drops.
+        #expect(try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"<system-reminder> is that tag real?"}"#)).isHumanPrompt)
+        #expect(try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"fix the build"}"#)).isHumanPrompt)
+        #expect(try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"/goal ship it"}"#)).isHumanPrompt)
+        #expect(try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":""}"#)).isHumanPrompt)
+        #expect(try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A"}"#)).isHumanPrompt)
+    }
+
     /// Only Stop carries the list: an event without it says nothing about tasks.
     @Test func eventsWithoutTheFieldsLeaveThemUnknown() throws {
         let prompt = try #require(event(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","permission_mode":"plan"}"#))

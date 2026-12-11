@@ -146,6 +146,16 @@ struct ClaudeTabStateResolveTests {
         #expect(ClaudeTabState.resolve(event: event(.stop), activity: silent, now: at(60)) == .finished)
         // /goal keeps going after Stop: the spinner is back.
         #expect(ClaudeTabState.resolve(event: event(.stop), activity: spinner(2, 6), now: at(6)) == .working)
+        // Background agents still running: Claude goes on when they hand
+        // back, its "Waiting for N background agents" line redraws ~2 times a
+        // second, under the spinner rate.
+        var waiting = event(.stop)
+        waiting.runningBackgroundAgents = 1
+        #expect(ClaudeTabState.resolve(event: waiting, activity: silent, now: at(60)) == .working)
+        // A claude killed without SessionEnd (or suspended): the shell is back.
+        #expect(ClaudeTabState.resolve(event: waiting, activity: silent, now: at(60), claudeExited: true) == .idle)
+        waiting.runningBackgroundAgents = 0
+        #expect(ClaudeTabState.resolve(event: waiting, activity: silent, now: at(60)) == .finished)
         // idle_prompt is never stored; alone it is idle, not finished.
         #expect(ClaudeTabState.resolve(event: event(.idlePrompt), activity: silent, now: at(1)) == .idle)
     }
@@ -710,6 +720,151 @@ struct ClaudeTabStateTrackerTests {
         await tick(24)
         #expect(tab.claudeState == .finished)
         #expect(notifier.announced.count == 1)
+    }
+
+    /// A turn that started background agents (Claude Code 2.1.345): its
+    /// Stop is not the end - the agents' own tool calls follow, then each
+    /// hand-back starts a turn of its own (`<task-notification>`). The tab
+    /// stays working without a mark or a banner until the last Stop, which
+    /// announces once; a later hand-back (a background shell) Claude takes
+    /// on by itself stays silent.
+    @Test func backgroundAgentsKeepTheTabWorkingUntilTheRealEnd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xylem-events-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tabID = UUID()
+        let session = TerminalSessionFactory(autoStartClaude: { false }).makeSession(tabID: tabID, title: "t", directory: "/tmp")
+        defer { session.close() }
+        let tab = TerminalTab(id: tabID, title: "t", state: .session(session))
+        tab.claudeSessionID = "A"
+        let notifier = FakeNotifier()
+        let tracker = ClaudeTabStateTracker(eventsDirectory: dir, notifier: notifier, hooksInstalled: true, rememberVersion: { _ in }, accountConfigFile: { nil })
+        let start = Date().addingTimeInterval(1)
+        func at(_ offset: TimeInterval) -> Date { start.addingTimeInterval(offset) }
+        func tick(_ offset: TimeInterval) async {
+            await tracker.refresh(tabs: [tab], activeTabID: nil, appIsActive: true, now: at(offset))
+        }
+        let marker = ClaudeHookBridge.promptMarker(forTab: tabID, in: dir)
+        func submitted(_ prompt: String, at offset: TimeInterval) throws {
+            let json = #"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"\#(prompt)"}"#
+            try Data(json.utf8).write(to: marker)
+            try FileManager.default.setAttributes([.modificationDate: at(offset)], ofItemAtPath: marker.path)
+            try write(json, tab: tabID, in: dir, at: at(offset))
+        }
+        let agent = #"{"type":"subagent","status":"running"}"#
+
+        try submitted("check items 3 and 4", at: 1)
+        await tick(2)
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[\#(agent),\#(agent)]}"#, tab: tabID, in: dir, at: at(5))
+        await tick(6); await tick(9)
+        #expect(tab.claudeState == .working)
+        #expect(tab.isBusy)
+        #expect(!tab.needsAttention)
+        // An agent's tool call, then a long silence: still the agents' turn.
+        try write(#"{"hook_event_name":"PostToolUse","session_id":"A","agent_id":"x1"}"#, tab: tabID, in: dir, at: at(12))
+        await tick(13); await tick(30)
+        #expect(tab.claudeState == .working)
+        // The first agent hands back; one is still out.
+        try submitted("<task-notification>\\n<task-id>x1</task-id>", at: 40)
+        await tick(41)
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[\#(agent)]}"#, tab: tabID, in: dir, at: at(45))
+        await tick(46); await tick(50)
+        #expect(tab.claudeState == .working)
+        #expect(notifier.announced.isEmpty)
+        // The last one hands back: the real end, one banner.
+        try submitted("<agent-message from=\\\"x2\\\">\\n[Subagent hand-back] done", at: 60)
+        await tick(61)
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[{"type":"shell","status":"running"}]}"#, tab: tabID, in: dir, at: at(65))
+        await tick(66); await tick(69); await tick(70)
+        #expect(tab.claudeState == .finished)
+        #expect(tab.needsAttention)
+        #expect(notifier.announced.count == 1)
+        // The shell finishes later: Claude takes that on by itself, no banner.
+        try submitted("<task-notification>\\n<task-id>b2</task-id>", at: 90)
+        await tick(91)
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[]}"#, tab: tabID, in: dir, at: at(95))
+        await tick(96); await tick(99); await tick(100)
+        #expect(tab.claudeState == .finished)
+        #expect(notifier.announced.count == 1)
+    }
+
+    /// A background agent asks for permission while the main turn waits for
+    /// the agents: the tab needs the user, and once answered it is working
+    /// again (the waiting line redraws under the spinner rate), not idle.
+    @Test func answeringAnAgentsQuestionGoesBackToWaiting() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xylem-events-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tabID = UUID()
+        let session = TerminalSessionFactory(autoStartClaude: { false }).makeSession(tabID: tabID, title: "t", directory: "/tmp")
+        defer { session.close() }
+        let tab = TerminalTab(id: tabID, title: "t", state: .session(session))
+        tab.claudeSessionID = "A"
+        let tracker = ClaudeTabStateTracker(eventsDirectory: dir, notifier: FakeNotifier(), hooksInstalled: true, rememberVersion: { _ in }, accountConfigFile: { nil })
+        let start = Date().addingTimeInterval(1)
+        func at(_ offset: TimeInterval) -> Date { start.addingTimeInterval(offset) }
+        func tick(_ offset: TimeInterval) async {
+            await tracker.refresh(tabs: [tab], activeTabID: nil, appIsActive: true, now: at(offset))
+        }
+
+        try write(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"go"}"#, tab: tabID, in: dir, at: at(1))
+        await tick(2)
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[{"type":"subagent","status":"running"}]}"#, tab: tabID, in: dir, at: at(5))
+        await tick(6)
+        #expect(tab.claudeState == .working)
+        try write(#"{"hook_event_name":"Notification","session_id":"A","agent_id":"x1","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#, tab: tabID, in: dir, at: at(10))
+        await tick(11)
+        #expect(tab.claudeState == .needsInput(message: "Claude needs your permission to use Bash"))
+        session.activity.noteInput(at: at(15))
+        await tick(16)
+        await tick(25)
+        #expect(tab.claudeState == .working)
+        await tick(60)
+        #expect(tab.claudeState == .working)
+
+        // The last agent handed back (only the prompt marker shows it: the
+        // event file jumped to the new turn's question); denied, the turn is
+        // over, no wait comes back.
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[{"type":"subagent","status":"running"}]}"#, tab: tabID, in: dir, at: at(62))
+        await tick(63)
+        let marker = ClaudeHookBridge.promptMarker(forTab: tabID, in: dir)
+        try Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"<agent-message from=\"x1\">done"}"#.utf8).write(to: marker)
+        try FileManager.default.setAttributes([.modificationDate: at(64)], ofItemAtPath: marker.path)
+        try write(#"{"hook_event_name":"Notification","session_id":"A","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#, tab: tabID, in: dir, at: at(65))
+        await tick(66)
+        session.activity.noteInput(at: at(67))
+        await tick(68); await tick(78)
+        #expect(tab.claudeState == .idle)
+
+        // Without agents out, an answered question with a quiet screen is idle as before.
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[]}"#, tab: tabID, in: dir, at: at(70))
+        await tick(71)
+        try write(#"{"hook_event_name":"Notification","session_id":"A","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#, tab: tabID, in: dir, at: at(80))
+        await tick(81)
+        session.activity.noteInput(at: at(85))
+        await tick(95)
+        #expect(tab.claudeState == .idle)
+
+        // An agent's question answered while the screen streams keeps the
+        // wait in store; a later hand-back the event file skipped still ends
+        // it, so a denied question of the new turn leaves the tab idle.
+        try write(#"{"hook_event_name":"Stop","session_id":"A","background_tasks":[{"type":"subagent","status":"running"}]}"#, tab: tabID, in: dir, at: at(100))
+        await tick(101)
+        try write(#"{"hook_event_name":"Notification","session_id":"A","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#, tab: tabID, in: dir, at: at(102))
+        await tick(103)
+        session.activity.noteInput(at: at(104))
+        for i in 0..<12 { session.activity.noteOutput(at: at(105.5 + Double(i) * 0.1)) }
+        await tick(106.7)
+        #expect(tab.claudeState == .working)
+        try Data(#"{"hook_event_name":"UserPromptSubmit","session_id":"A","prompt":"<task-notification>done"}"#.utf8).write(to: marker)
+        try FileManager.default.setAttributes([.modificationDate: at(110)], ofItemAtPath: marker.path)
+        try write(#"{"hook_event_name":"Notification","session_id":"A","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#, tab: tabID, in: dir, at: at(111))
+        await tick(112)
+        session.activity.noteInput(at: at(113))
+        await tick(114); await tick(124)
+        #expect(tab.claudeState == .idle)
     }
 
     /// `/goal` going on after a Stop while the user scrolls a fullscreen

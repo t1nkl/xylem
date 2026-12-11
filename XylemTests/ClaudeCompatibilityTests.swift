@@ -89,6 +89,7 @@ private struct CompatibilityJudge {
         checkStatusLineContextAndLimits()
         checkStopFailure()
         checkSessionDetails()
+        checkBackgroundAgents()
         checkRealConfig(projects: projects)
         checkRecentTranscripts(projects: projects)
     }
@@ -262,6 +263,37 @@ private struct CompatibilityJudge {
         } else if !stops.isEmpty {
             warn("hooks.backgroundTasks", feature: "Background tasks on the tab and before closing",
                  "Stop has no background_tasks list: tabs never show tasks and closing never asks")
+        }
+    }
+
+    /// A turn that starts a background agent: the tab stays working while
+    /// the Stop lists it, the agent's own tool calls don't replace the main
+    /// turn's state, and its hand-back is not the human's prompt.
+    mutating func checkBackgroundAgents() {
+        let feature = "Tabs stay working while background agents run"
+        guard manifest["backgroundAgentRan"] as? Bool == true else {
+            skip("hooks.backgroundAgents", feature: feature,
+                 "the interactive run didn't reach the background agent turn, or Claude didn't start the agent in the background")
+            return
+        }
+        let parsed = events("tui").compactMap { raw -> ClaudeTabEvent? in
+            (try? JSONSerialization.data(withJSONObject: raw)).flatMap { ClaudeTabEvent.parse($0, at: Date()) }
+        }
+        var problems: [String] = []
+        if !parsed.contains(where: \.waitsForAgents) {
+            problems.append("no Stop listed a running background_tasks entry of type subagent: the tab would read finished while the agent runs")
+        }
+        if !parsed.contains(where: { $0.agentID != nil && $0.kind == .toolActivity }) {
+            problems.append("the agent's tool calls carried no agent_id: they would replace the main turn's state")
+        }
+        if !parsed.contains(where: { $0.kind == .promptSubmitted && !$0.isHumanPrompt }) {
+            problems.append("no hand-back prompt Xylem recognises (it starts \"<agent-message\" or \"<task-notification\"): it would count as the user's prompt")
+        }
+        if problems.isEmpty {
+            ok("hooks.backgroundAgents", feature: feature,
+               "Stop listed the running agent, its tool calls carried agent_id, its hand-back was recognised")
+        } else {
+            fail("hooks.backgroundAgents", feature: feature, problems.joined(separator: "; "))
         }
     }
 

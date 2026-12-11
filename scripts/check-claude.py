@@ -487,6 +487,19 @@ def wait_for(term, events_dir, predicate, timeout, after=0):
     return None, None
 
 
+def started_background_agent(events):
+    """Whether the main thread started an Agent-tool run in the background:
+    its Agent call returns before the agent's first own event (a foreground
+    run returns after them). `run_in_background` may be left out of the
+    tool input even then (2.1.345)."""
+    for e in events:
+        if e.get("agent_id"):
+            return False
+        if e.get("hook_event_name") == "PostToolUse" and e.get("tool_name") == "Agent":
+            return True
+    return False
+
+
 def is_event(name, **fields):
     return lambda e: e.get("hook_event_name") == name and all(e.get(k) == v for k, v in fields.items())
 
@@ -672,6 +685,45 @@ def interactive(claude, cwd, settings, work, manifest):
         term.type("/effort max")
         term.pump(2.5)
         manifest["effortTypedMax"] = ANSI.sub(b"", term.buffer[before:]).decode("utf-8", "replace")
+
+        # A background agent. The main turn ends while it runs (Stop
+        # lists it), its tool calls carry agent_id, it asks for Bash like
+        # any tool here, and it hands back with a turn Claude submits itself.
+        progress("interactive run: a background agent")
+        n = len(read_events(events_dir))
+        # At most 120 characters, the preview's length: it stays the tab's
+        # latest prompt, the hand-back must not replace it.
+        manifest["prompts"]["tui"] = ("Start one general-purpose agent with run_in_background true to run "
+                                      "`sleep 8 && echo done` in Bash. Reply only: launched")
+        term.type(manifest["prompts"]["tui"])
+        answered = 0
+        after = []
+        # The whole turn takes ~20 s; a wait past a minute would eat the
+        # time limit every claude run shares.
+        end = time.time() + 60
+        while time.time() < end and term.alive:
+            term.pump(0.5)
+            after = read_events(events_dir)[n:]
+            asks = [e for e in after if e.get("hook_event_name") == "Notification"
+                    and e.get("notification_type") == "permission_prompt"]
+            if len(asks) > answered:
+                term.pump(1)
+                term.reply(b"\r")
+                answered = len(asks)
+            started = started_background_agent(after)
+            handed_back = any(e.get("hook_event_name") == "UserPromptSubmit"
+                              and e.get("prompt") != manifest["prompts"]["tui"] for e in after)
+            stops = [e for e in after if e.get("hook_event_name") == "Stop"]
+            # Done: the agent handed back and no Stop waits for it any more,
+            # or the turn ended without starting one.
+            if stops and (handed_back or not started) and not any(
+                    t.get("type") == "subagent" and t.get("status") in ("running", "pending")
+                    for t in stops[-1].get("background_tasks") or []):
+                break
+        # Haiku may answer without an agent, or run it in the foreground:
+        # nothing to judge then.
+        manifest["backgroundAgentRan"] = started_background_agent(after)
+        term.pump(2)
 
         # /clear: new session id.
         progress("interactive run: /clear")
