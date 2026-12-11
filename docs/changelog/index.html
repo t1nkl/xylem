@@ -112,9 +112,22 @@
     <h1>Changelog</h1>
     <p>What changed in every release of Xylem. The app updates itself: it downloads a new version in the background and installs it when you quit, then shows what's new.</p>
   </div>
+<article class="rel" id="v1.4.1">
+  <div class="meta">
+    <h2><a href="#v1.4.1">1.4.1</a><span class="latest">Latest</span></h2>
+    <time datetime="2026-12-11">December 11, 2026</time>
+    <a class="gh-rel" href="https://github.com/t1nkl/xylem/releases/tag/v1.4.1">On GitHub</a>
+  </div>
+  <div class="notes">
+    <h3 class="fixed">Fixed</h3>
+    <ul>
+      <li><strong>Tabs waiting for background agents stay Working.</strong> When Claude starts agents in the background, its turn ends while they still run and Claude Code shows "Waiting for N background agents to finish". Xylem took that for the end: the tab dropped to Idle (or got a "Claude finished" banner too early) while Claude was still busy. Now the tab stays in Working with its yellow ring until the agents hand back and Claude really finishes, and you get one banner then. An agent asking for permission still moves the tab to Needs You, and answering puts it back in Working. Background shells alone still count as finished, as Claude Code itself says.</li>
+    </ul>
+  </div>
+</article>
 <article class="rel" id="v1.4.0">
   <div class="meta">
-    <h2><a href="#v1.4.0">1.4.0</a><span class="latest">Latest</span></h2>
+    <h2><a href="#v1.4.0">1.4.0</a></h2>
     <time datetime="2026-12-10">December 10, 2026</time>
     <a class="gh-rel" href="https://github.com/t1nkl/xylem/releases/tag/v1.4.0">On GitHub</a>
   </div>

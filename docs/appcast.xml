@@ -7,6 +7,18 @@
     <language>en</language>
     <!-- items: newest first -->
     <item>
+      <title>v1.4.1</title>
+      <pubDate>Fri, 11 Dec 2026 10:42:29 GMT</pubDate>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+### Fixed
+- **Tabs waiting for background agents stay Working.** When Claude starts agents in the background, its turn ends while they still run and Claude Code shows "Waiting for N background agents to finish". Xylem took that for the end: the tab dropped to Idle (or got a "Claude finished" banner too early) while Claude was still busy. Now the tab stays in Working with its yellow ring until the agents hand back and Claude really finishes, and you get one banner then. An agent asking for permission still moves the tab to Needs You, and answering puts it back in Working. Background shells alone still count as finished, as Claude Code itself says.
+]]></description>
+      <enclosure url="https://github.com/t1nkl/xylem/releases/download/v1.4.1/Xylem-v1.4.1.dmg" type="application/octet-stream" sparkle:edSignature="AH0aNXO8wvcNyQW0h9S9rj5rkCXZvx8oKc+Ps5Oixw8Zbi8+OVSz0NPYTiLMEEAQ8oTREaahvEsQgaV9Sc6jBQ==" length="10795656"/>
+    </item>
+    <item>
       <title>v1.4.0</title>
       <pubDate>Thu, 10 Dec 2026 19:16:22 GMT</pubDate>
       <sparkle:version>35</sparkle:version>
