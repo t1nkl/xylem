@@ -7,6 +7,18 @@
     <language>en</language>
     <!-- items: newest first -->
     <item>
+      <title>v1.5.0</title>
+      <pubDate>Sat, 26 Dec 2026 14:00:36 GMT</pubDate>
+      <sparkle:version>37</sparkle:version>
+      <sparkle:shortVersionString>1.5.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+### New
+- **Review comments on the diff.** In Changes, hover a line of a file's diff and click the "+" next to it to leave a comment, the way you would on a pull request. Write as many as you like across files: each shows under its line, can be edited or deleted, and the file list counts them. "Send to Claude" pastes them all into Claude's prompt at once, each with its file, line number and the quoted line, and leaves the Return to you, so you can add context before sending. Comments follow their line while Claude keeps editing the file; one whose line was rewritten still goes, marked as changed since. Nothing is pasted while Claude is asking a question or the cursor is not in its prompt.
+]]></description>
+      <enclosure url="https://github.com/t1nkl/xylem/releases/download/v1.5.0/Xylem-v1.5.0.dmg" type="application/octet-stream" sparkle:edSignature="iBfxWC2LZUA6mgs03lTuP0ZDREpqeV1/xgYbAhHxj34WOrHAAo/nFmM5N5lawD1/AIEAGecGJGXMRB1+kmdeBA==" length="10989169"/>
+    </item>
+    <item>
       <title>v1.4.1</title>
       <pubDate>Fri, 11 Dec 2026 10:42:29 GMT</pubDate>
       <sparkle:version>36</sparkle:version>
