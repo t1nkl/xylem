@@ -50,6 +50,11 @@ is a trademark of Anthropic.
 - **Files and changes next to the conversation.** A file tree with a
   syntax-highlighted preview, the diff of every changed file, a Git panel,
   and worktree tabs on a new branch.
+- **Review comments on the diff.** Hover a line in Changes, press "+" and
+  write what Claude should fix there. Send to Claude pastes every comment
+  into its prompt at once, with the file and line, and leaves it for you to
+  add anything and press Return. Comments follow their line while the file
+  keeps changing.
 - **Prompt search.** ⌘K finds any prompt you ever typed and jumps back into
   that session.
 - **Terminal details.** Control and Command shortcuts work on non-Latin

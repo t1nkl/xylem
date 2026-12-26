@@ -61,6 +61,7 @@
     "Search every past prompt and jump back into that conversation",
     "Open a git worktree on a new branch in its own tab",
     "Browse the project's files and the diff of every changed file next to the conversation",
+    "Comment on lines of the diff and send them to Claude as one review",
     "Keyboard shortcuts for tabs, panels, files and changes",
     "A native Swift, SwiftUI and AppKit app, not a web page in a window, for Apple silicon and Intel Macs"
   ],
@@ -346,6 +347,25 @@
   .dr-view .ln.hunk { background: rgba(96,165,250,.08); }
   .dr-view .mk { width: 16px; flex: none; text-align: center; }
   .dr-view .empty { color: var(--w-muted); font: 12px var(--sys); padding: 12px 14px; }
+  /* review comments on diff lines (as in the app: a "+" on hover, a card under the line, one paste to Claude) */
+  .dr-view .ln { position: relative; }
+  .dr-view .ln .addc { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); display: none; place-items: center; width: 15px; height: 15px; border-radius: 4px; background: #3B82F6; color: #fff; font: 600 12px/1 var(--sys); }
+  .dr-view .ln:hover .addc, .dr-view .ln .addc:focus-visible { display: grid; }
+  .cm { margin: 3px 12px 5px 82px; padding: 6px 8px; border-radius: 7px; background: #252A33; border: 1px solid #3A4150; font: 12px/1.45 var(--sys); color: #E2E2E2; white-space: normal; display: flex; gap: 8px; align-items: flex-start; }
+  .cm p { margin: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cm button { flex: none; color: var(--w-muted); width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; }
+  .cm button:hover { background: rgba(255,255,255,.08); color: var(--w-text); }
+  .cm.edit { flex-direction: column; gap: 4px; }
+  .cm textarea { width: 100%; min-height: 44px; resize: vertical; background: #1B1E24; color: #EBEBEB; border: 1px solid #3B82F6; border-radius: 6px; padding: 5px 7px; font: 12px/1.45 var(--sys); outline: none; }
+  .cm small { color: var(--w-muted); font-size: 11px; }
+  .fr .cb { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #3B82F6; color: #fff; font: 600 10px/16px var(--sys); text-align: center; }
+  .fr.on .cb { background: #fff; color: #1D4ED8; }
+  .cm-bar { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 8px 6px 12px; border-top: 1px solid #141414; background: #202020; font: 12px var(--sys); color: var(--w-text2); }
+  .cm-bar span { margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-bar button { padding: 3px 9px; border-radius: 6px; font-size: 12px; color: var(--w-text2); white-space: nowrap; }
+  .cm-bar button:hover { background: rgba(255,255,255,.08); }
+  .cm-bar button.send { background: #2563EB; color: #fff; font-weight: 600; }
+  .cm-bar button.send:hover { background: #1D4ED8; }
   .sx-k { color: #FF7B72; } .sx-s { color: #A5D6FF; } .sx-n { color: #79C0FF; } .sx-c { color: #8B949E; font-style: italic; } .sx-f { color: #D2A8FF; } .sx-t { color: #FFA657; } .sx-h { color: #79C0FF; font-weight: 600; }
 
   /* ---------- interactivity ---------- */
@@ -899,7 +919,7 @@
       <label class="gsw"><input type="checkbox" name="group-by-status" checked><span class="sw" aria-hidden="true"></span>Group by status</label>
     </div>
 
-    <p class="try">Xylem runs the same <code>claude</code> you use in Terminal and leaves your Claude Code settings alone. Try it: the window above works. Switch tabs, answer Claude's question, close a tab and bring it back, open ⌘K, browse the project's files and changes from the icons on the right,<span class="wide"> put the tabs above the terminal,</span> or pick a feature below.</p>
+    <p class="try">Xylem runs the same <code>claude</code> you use in Terminal and leaves your Claude Code settings alone. Try it: the window above works. Switch tabs, answer Claude's question, close a tab and bring it back, open ⌘K, browse the project's files and changes from the icons on the right and comment on a line of the diff,<span class="wide"> put the tabs above the terminal,</span> or pick a feature below.</p>
     <h2 class="sr-only">Features</h2>
     <div class="tour" id="features">
       <button type="button" data-key="attention" aria-pressed="false"><span class="sym"><span class="r"></span></span><h3>See which tab needs you</h3><p>A yellow ring while Claude is working, a blue dot when it has finished, an orange mark when it needs your permission, a red one when an API error stopped it. The tabs that need you come first, and the Dock badge, notifications and ⌃⌘U take you there.</p></button>
@@ -908,7 +928,7 @@
       <button type="button" data-key="usage" aria-pressed="false"><span class="sym"><kbd>⌘</kbd><kbd>U</kbd></span><h3>Know what you've used</h3><p>Tokens and what they would cost at API prices, by model, project, session and day, subagents included.</p></button>
       <button type="button" data-key="prompts" aria-pressed="false"><span class="sym"><kbd>⌘</kbd><kbd>K</kbd></span><h3>Find any past prompt</h3><p>Search everything you have ever asked Claude, in any project, and jump back into that conversation.</p></button>
       <button type="button" data-key="branch" aria-pressed="false"><span class="sym"><svg class="ico fi" aria-hidden="true"><use href="#i-branch"/></svg></span><h3>A branch per tab</h3><p>Press Worktree to start a new branch in its own folder (a git worktree) and open it in a tab, so two tasks never touch the same files.</p></button>
-      <button type="button" data-key="files" aria-pressed="false"><span class="sym"><svg class="ico fi" aria-hidden="true"><use href="#i-plusminus"/></svg></span><h3>Files and changes, side by side</h3><p>Browse the project and each changed file's diff without leaving Claude. Drag a file into the terminal to hand Claude its path.</p></button>
+      <button type="button" data-key="files" aria-pressed="false"><span class="sym"><svg class="ico fi" aria-hidden="true"><use href="#i-plusminus"/></svg></span><h3>Files and changes, side by side</h3><p>Browse the project and each changed file's diff without leaving Claude. Comment on any line of the diff and send all your comments to Claude at once, like a code review.</p></button>
       <button type="button" data-key="keys" aria-pressed="false"><span class="sym"><kbd>⌘</kbd><kbd>/</kbd></span><h3>A key for everything</h3><p>Tabs, panels, files and changes all have shortcuts. ⌘/ lists them, and most can be changed in Settings.</p></button>
     </div>
   </div>
@@ -1088,7 +1108,7 @@
   const active = () => tabs.find(t => t.id === activeId);
   // A tab's name: the one Claude Code gave its session, else the folder.
   const label = t => t.title || t.name;
-  const ui = { grouped: true, keep: null, drawer: null, sel: {}, open: new Set(), panel: 'claude', scope: 'project', closed: new Set(['Sessions', 'Agent Teams', 'Agents', 'Plugins', 'Permissions', 'Hooks', 'Worktrees', 'Branches']), query: '' };
+  const ui = { grouped: true, keep: null, drawer: null, comments: [{ proj: 'checkout-service', path: 'src/webhooks/deliver.ts', row: 13, text: 'Put the response body in this error too. It makes a rejected delivery much easier to debug.' }], editing: null, sel: {}, open: new Set(), panel: 'claude', scope: 'project', closed: new Set(['Sessions', 'Agent Teams', 'Agents', 'Plugins', 'Permissions', 'Hooks', 'Worktrees', 'Branches']), query: '' };
   // Group Tabs by Status: Needs You, Working, Idle. The groups are drawn from
   // the one tab order, so a tab whose status changes goes back to its place.
   // The active tab that needed you, or whose turn ended while you watched,
@@ -1689,6 +1709,34 @@ export function useAuth() {
     })(root, '', 0);
     return rows;
   }
+  // Review comments: kept per project and file, like the app keeps them per repository.
+  function commentsOn(t, path, row) {
+    const e = ui.editing;
+    return ui.comments.filter(m => m.proj === t.name && m.path === path && m.row === row)
+      .map(m => `<div class="cm"><p>${esc(m.text)}</p><button type="button" data-act="cmdel" data-cm="${ui.comments.indexOf(m)}" aria-label="Delete comment">${ico('xmark')}</button></div>`).join('')
+      + (e && e.proj === t.name && e.path === path && e.row === row
+        ? `<div class="cm edit"><textarea aria-label="Comment" placeholder="Comment on this line">${esc(e.text)}</textarea><small>Return adds it · Option-Return new line · Esc cancels</small></div>` : '');
+  }
+  function saveComment() {
+    const e = ui.editing; ui.editing = null;
+    if (e && e.text.trim()) ui.comments.push({ proj: e.proj, path: e.path, row: e.row, text: e.text.trim() });
+    renderDrawer();
+  }
+  // One bracketed paste into Claude's prompt, as the app does: Claude shows it as
+  // "[Pasted text #N +M lines]", and nothing is sent until you press Return.
+  function sendComments(t) {
+    if (ui.editing) saveComment();
+    const mine = ui.comments.filter(m => m.proj === t.name);
+    if (!mine.length) return;
+    if (t.ask || t.picker) { toast('Claude is asking a question. Answer it first; your comments stay.'); return; }
+    const lines = 2 + mine.reduce((n, m) => n + 2 + m.text.split('\n').length, 0) + (mine.length - 1);
+    t.pastes = (t.pastes || 0) + 1;
+    t.draft += `[Pasted text #${t.pastes} +${lines - 1} lines] `;
+    ui.comments = ui.comments.filter(m => m.proj !== t.name);
+    changed(t); renderDrawer();
+    term.focus({ preventScroll: true });
+    toast('Pasted into Claude\'s prompt. Add anything you like, then press Return.');
+  }
   function renderDrawer() {
     const t = active();
     if (!ui.drawer || t.picker) { closeDrawer(true); return; }
@@ -1714,18 +1762,24 @@ export function useAuth() {
           const pad = `style="padding-left:${4 + r.depth * 14}px"`;
           if (r.dir) { const open = !ui.open.has('c:' + r.dir); return `<button type="button" class="fr" data-cdir="${esc(r.dir)}" ${pad} aria-expanded="${open}">${ico('chev-right', 'chev' + (open ? ' open' : ''))}${ico('folder-fill', 'blue')}<span>${esc(r.label)}</span><small class="cnt">${r.n}</small></button>`; }
           const x = r.c;
-          return `<button type="button" class="fr${c === x ? ' on' : ''}" data-change="${esc(x.path)}" title="${esc(x.path)}" ${pad}><i class="nochev"></i><b class="kl k ${x.k}">${x.k}</b><span${x.k === 'D' ? ' style="text-decoration:line-through"' : ''}>${esc(x.path.split('/').pop())}</span><span class="nums">${x.add ? `<b class="n add">+${x.add}</b>` : ''}${x.del ? `<b class="n del">-${x.del}</b>` : ''}</span></button>`;
+          return `<button type="button" class="fr${c === x ? ' on' : ''}" data-change="${esc(x.path)}" title="${esc(x.path)}" ${pad}><i class="nochev"></i><b class="kl k ${x.k}">${x.k}</b><span${x.k === 'D' ? ' style="text-decoration:line-through"' : ''}>${esc(x.path.split('/').pop())}</span>${(n => n ? `<b class="cb" title="${n} comment${n === 1 ? '' : 's'}">${n}</b>` : '')(ui.comments.filter(m => m.proj === t.name && m.path === x.path).length)}<span class="nums">${x.add ? `<b class="n add">+${x.add}</b>` : ''}${x.del ? `<b class="n del">-${x.del}</b>` : ''}</span></button>`;
         }).join('')
         : '<div class="meta">No changes. The working tree matches the last commit.</div>';
       const diff = c && (c.diff || (c.k === 'A' ? [['@', '', '', `@@ -0,0 +1,${codeOf(t, c.path).split('\n').length} @@`], ...codeOf(t, c.path).split('\n').map((l, i) => ['+', '', i + 1, l])] : []));
-      view = c ? diff.map(([k, a, b, l]) => k === '@'
+      view = c ? diff.map(([k, a, b, l], row) => k === '@'
         ? `<div class="ln hunk"><i></i><i></i><span class="mk"></span><span>${esc(l)}</span></div>`
-        : `<div class="ln${k === '+' ? ' add' : k === '-' ? ' rem' : ''}"><i>${a}</i><i>${b}</i><span class="mk${k === '+' ? ' p' : k === '-' ? ' m' : ''}">${k === ' ' ? '' : k}</span><span>${hl(l, c.path) || ' '}</span></div>`).join('')
+        : `<div class="ln${k === '+' ? ' add' : k === '-' ? ' rem' : ''}"><button type="button" class="addc" data-act="cmadd" data-row="${row}" aria-label="Comment on line ${b || a}">+</button><i>${a}</i><i>${b}</i><span class="mk${k === '+' ? ' p' : k === '-' ? ' m' : ''}">${k === ' ' ? '' : k}</span><span>${hl(l, c.path) || ' '}</span></div>`
+          + commentsOn(t, c.path, row)).join('')
         : '<div class="empty">Pick a file to see its diff.</div>';
     }
+    const typing = document.activeElement?.closest?.('.cm.edit');
+    const mine = ui.comments.filter(m => m.proj === t.name);
+    const bar = !files && mine.length ? `<div class="cm-bar"><span>${mine.length} comment${mine.length === 1 ? '' : 's'} in ${new Set(mine.map(m => m.path)).size} file${new Set(mine.map(m => m.path)).size === 1 ? '' : 's'}</span><button type="button" data-act="cmdiscard">Discard All</button><button type="button" class="send" data-act="cmsend">Send to Claude</button></div>` : '';
     drawer.innerHTML = `<div class="dr-h">${ico(files ? 'folder' : 'plusminus')}<b>${files ? 'Files' : 'Changes'}</b><small>${esc(t.path)}</small><button type="button" class="x" data-act="drawerclose" aria-label="Close">${ico('xmark')}</button></div>`
-      + `<div class="dr-list">${list}</div><div class="dr-pane">${head ? `<div class="dr-ph"><span>${esc(head)}</span><button type="button" data-act="openfile">Open</button></div>` : ''}<div class="dr-view" tabindex="0">${view}</div></div>`;
+      + `<div class="dr-list">${list}</div><div class="dr-pane">${head ? `<div class="dr-ph"><span>${esc(head)}</span><button type="button" data-act="openfile">Open</button></div>` : ''}<div class="dr-view" tabindex="0">${view}</div>${bar}</div>`;
     drawer.classList.add('show');
+    const field = drawer.querySelector('.cm.edit textarea');
+    if (field && (typing || ui.editing.focus)) { ui.editing.focus = false; field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); }
     railState();
   }
 
@@ -1810,6 +1864,14 @@ export function useAuth() {
       case 'insp': closeOverlays(); setPanel(wideWin.matches ? win.classList.contains('noinsp') : !win.classList.contains('show-insp')); break;
       case 'drawerclose': closeDrawer(); break;
       case 'openfile': toast('Opens in the editor picked in Settings → Files'); break;
+      case 'cmadd': {
+        if (ui.editing && ui.editing.text.trim()) saveComment();
+        ui.editing = { proj: t.name, path: ui.sel[t.id + 'c'], row: +el.dataset.row, text: '', focus: true };
+        renderDrawer(); break;
+      }
+      case 'cmdel': ui.comments.splice(+el.dataset.cm, 1); renderDrawer(); break;
+      case 'cmdiscard': ui.comments = ui.comments.filter(m => m.proj !== t.name); ui.editing = null; renderDrawer(); break;
+      case 'cmsend': sendComments(t); break;
       case 'side': setSide(!win.classList.contains('noside')); break;
       case 'overview': openOverview(); break;
       case 'model': {
@@ -2018,6 +2080,14 @@ export function useAuth() {
     const dir = branch.replace(/\//g, '-');
     addTab(mk({ name: dir, path: `${base.path}/.claude/worktrees/${dir}`, branch, ctx: null, lines: [welcome(`${base.path}/.claude/worktrees/${dir}`)] }));
     toast(`Created ${branch} from ${base.branch === 'main' ? 'main' : base.branch}`);
+  });
+  drawer.addEventListener('input', e => { if (e.target.matches('.cm textarea') && ui.editing) ui.editing.text = e.target.value; });
+  drawer.addEventListener('keydown', e => {
+    if (!e.target.matches('.cm textarea')) return;
+    e.stopPropagation();
+    if (e.key === 'Enter' && (e.altKey || e.shiftKey)) { e.preventDefault(); e.target.setRangeText('\n', e.target.selectionStart, e.target.selectionEnd, 'end'); ui.editing.text = e.target.value; }
+    else if (e.key === 'Enter') { e.preventDefault(); saveComment(); }
+    else if (e.key === 'Escape') { e.preventDefault(); ui.editing = null; renderDrawer(); }
   });
   win.addEventListener('keydown', e => {
     if (e.metaKey && e.ctrlKey && /^[1-4]$/.test(e.key)) { e.preventDefault(); railSelect(['claude', 'git', 'files', 'changes'][e.key - 1]); return; }
