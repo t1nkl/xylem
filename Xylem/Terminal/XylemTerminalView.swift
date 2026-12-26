@@ -73,6 +73,15 @@ final class XylemTerminalView: LocalProcessTerminalView {
         return paths.map(TerminalSession.shellQuote).joined(separator: " ") + (trailingSpace ? " " : "")
     }
 
+    /// `text` wrapped as one bracketed paste, line breaks as LF; nil when it
+    /// is empty or holds any other control character - an ESC could end
+    /// the paste early (`ESC[201~`) and the rest would act as keys.
+    nonisolated static func bracketedPaste(_ text: String) -> String? {
+        let unified = text.replacingOccurrences(of: "\r\n", with: "\n")
+        guard !unified.isEmpty, !containsControlCharacter(unified.replacingOccurrences(of: "\n", with: "")) else { return nil }
+        return "\u{1B}[200~" + unified + "\u{1B}[201~"
+    }
+
     /// C0 controls, DEL and C1 controls (some terminals act on 0x9B as CSI).
     nonisolated static func containsControlCharacter(_ text: String) -> Bool {
         text.unicodeScalars.contains { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }

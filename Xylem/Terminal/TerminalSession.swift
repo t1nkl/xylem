@@ -264,6 +264,27 @@ final class TerminalSession: Identifiable {
         return true
     }
 
+    /// Whether the cursor stands in Claude Code's prompt (its input box, in
+    /// the classic and the fullscreen renderer alike), not in a question,
+    /// a picker or a shell. Copies the screen: for one-off actions only.
+    var cursorIsInClaudePrompt: Bool {
+        guard let live = terminalView.terminalContentSnapshot(region: .history(maximumScrollbackRows: -1)),
+              let screen = PromptScreen(live) else { return false }
+        return PromptClick.promptRows(in: screen) != nil
+    }
+
+    /// Pastes text into the program as one bracketed paste (line breaks
+    /// stay text, nothing is submitted). False, with nothing sent, when the
+    /// program hasn't turned bracketed paste on or the text holds a control
+    /// character other than a line break (see `XylemTerminalView.bracketedPaste`).
+    @discardableResult
+    func paste(_ text: String) -> Bool {
+        guard terminalView.terminalInputStateSnapshot()?.bracketedPasteMode == true,
+              let wrapped = XylemTerminalView.bracketedPaste(text) else { return false }
+        send(text: wrapped)
+        return true
+    }
+
     /// Ctrl+L - ask the shell to redraw (clear for most interactive apps).
     func clearScreen() {
         send(text: "\u{0C}")

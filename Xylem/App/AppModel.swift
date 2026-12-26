@@ -80,7 +80,9 @@ final class AppModel {
             isEnabled: { UserDefaults.standard.bool(forKey: usageKey) }
         )
         claudeStates.onBindingChange = { [weak tabs] in tabs?.sessionBindingChanged() }
-        notifier.onOpenTab = { [weak self] id in self?.selectTab(id) }
+        // A banner clicked: the tab that asks is what the user wants now,
+        // also over a text field that held the keyboard.
+        notifier.onOpenTab = { [weak self] id in self?.selectTab(id, overTextFields: true) }
     }
 
     // MARK: - Active context
@@ -268,10 +270,13 @@ final class AppModel {
 
     /// A pick in the tab list. The list takes the keyboard on click, so the
     /// active terminal gets it back.
-    func selectTab(_ id: TerminalTab.ID) {
+    func selectTab(_ id: TerminalTab.ID, overTextFields: Bool = false) {
+        // A tab picked (also from a notification on the way back to the
+        // app): a comment editor doesn't take the keyboard back.
+        drawer.review.forgetKeyboardReturn()
         tabs.select(id)
         activeTabSeen()
-        focusActiveTerminal()
+        focusActiveTerminal(overTextFields: overTextFields)
     }
 
     /// The active tab is on screen: drop its "waiting" mark and its
@@ -284,13 +289,14 @@ final class AppModel {
 
     /// Gives the keyboard to the active terminal, deferred one turn so the
     /// tab list has finished handling the click - unless a text field (tab
-    /// search, rename) holds it: then the user is typing there.
-    func focusActiveTerminal() {
+    /// search, rename) holds it and `overTextFields` is off: then the user
+    /// is typing there.
+    func focusActiveTerminal(overTextFields: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let view = self?.activeSession?.terminalView,
                   let window = view.window, !view.isHidden
             else { return }
-            if let editor = window.firstResponder as? NSTextView, !editor.isDescendant(of: view) {
+            if !overTextFields, let editor = window.firstResponder as? NSTextView, !editor.isDescendant(of: view) {
                 return
             }
             window.makeFirstResponder(view)
@@ -361,6 +367,34 @@ final class AppModel {
         guard let session = activeSession else { return }
         guard session.insertPaths([path]) else { NSSound.beep(); return }
         focusActiveTerminal()
+    }
+
+    /// Pastes `text` (review comments from the Changes drawer) into the
+    /// active tab's Claude prompt, without Enter, and gives it the keyboard.
+    /// Refused with a beep when it would not reach Claude's prompt: claude
+    /// not started or exited (the shell would run the lines), a question,
+    /// picker or the folder trust dialog on screen (the paste would go to
+    /// it), or no bracketed paste (each line break would submit). The
+    /// caller keeps the comments then.
+    /// Only to `tabID` while it is still the active tab: the user may have
+    /// switched tabs since asking.
+    @discardableResult
+    func sendToClaude(_ text: String, toTab tabID: UUID) -> Bool {
+        guard tabs.activeTabID == tabID,
+              let session = activeSession, session.launchedClaude, !session.shellIsInForeground else {
+            NSSound.beep()
+            return false
+        }
+        switch tabs.activeTab?.claudeState {
+        case .needsInput, .notRunning: NSSound.beep(); return false
+        default: break
+        }
+        guard session.cursorIsInClaudePrompt, session.paste(text) else { NSSound.beep(); return false }
+        // Straight to the terminal: the drawer's text (the diff, a comment
+        // field) holds the keyboard, and the Return that submits goes here.
+        let view = session.terminalView
+        view.window?.makeFirstResponder(view)
+        return true
     }
 
     /// File > Open Folder… (⌘O from any tab): the folder opens in the empty

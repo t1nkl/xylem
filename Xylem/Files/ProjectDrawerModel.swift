@@ -46,8 +46,13 @@ final class ProjectDrawerModel {
     /// Injected (AppModel passes its occlusion check; tests: always).
     @ObservationIgnored private let isWindowVisible: () -> Bool
 
-    init(isWindowVisible: @escaping () -> Bool = { true }) {
+    /// Review comments on the diffs: their own store, so switching tabs
+    /// or closing the drawer keeps them.
+    let review: DiffReviewStore
+
+    init(isWindowVisible: @escaping () -> Bool = { true }, review: DiffReviewStore? = nil) {
         self.isWindowVisible = isWindowVisible
+        self.review = review ?? DiffReviewStore()
     }
 
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -252,6 +257,9 @@ final class ProjectDrawerModel {
     private func setDiff(_ document: DiffDocument?, for path: String?) {
         guard document != diff || document == nil else { return }
         diff = document
+        if let document, let path, let root = changes?.root {
+            review.reanchor(root: root, path: path, in: document)
+        }
         diffColours = nil
         diffColourTask?.cancel()
         guard let document, let path, let language = SyntaxHighlighter.language(forFile: path) else { return }
@@ -259,6 +267,22 @@ final class ProjectDrawerModel {
             let colours = await Self.colour(document, language: language)
             guard !Task.isCancelled, selectedChange?.path == path, diff == document else { return }
             diffColours = colours
+        }
+    }
+
+    /// Finds every review comment's line in its file's current diff (the
+    /// shown file's is current; the others may have changed since they
+    /// were shown), so a prompt names where the lines are now. One
+    /// `git diff` per commented file.
+    func reanchorComments() async {
+        guard let snapshot = changes else { return }
+        let root = snapshot.root
+        let paths = Set(review.comments(in: root).map(\.path))
+        review.markOutdated(root: root, outside: Set(snapshot.changes.map(\.path)))
+        for change in snapshot.changes where paths.contains(change.path) {
+            let document = await Self.loadDiff(change, root: root)
+            guard changes?.root == root else { return }
+            review.reanchor(root: root, path: change.path, in: document)
         }
     }
 

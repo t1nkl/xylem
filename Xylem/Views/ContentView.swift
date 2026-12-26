@@ -62,7 +62,9 @@ struct ContentView: View {
             insertPath: { [app] in app.insertPath($0) },
             openFile: FileOpener.open,
             revealInFinder: FileOpener.reveal,
-            openerName: { FileOpener.chosenAppName }
+            openerName: { FileOpener.chosenAppName },
+            claudeTab: { [app] in app.tabs.activeTabID },
+            sendToClaude: { [app] in app.sendToClaude($0, toTab: $1) }
         )
     }
 

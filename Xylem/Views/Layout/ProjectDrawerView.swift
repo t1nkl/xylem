@@ -19,6 +19,12 @@ struct ProjectDrawerActions {
     var revealInFinder: (String) -> Void = { _ in }
     /// The picked app's name for labels; nil = the system default.
     var openerName: () -> String? = { nil }
+    /// The tab review comments would go to now (the active one).
+    var claudeTab: () -> UUID? = { nil }
+    /// Pastes review comments into that tab's Claude (no Enter); false when
+    /// nothing was sent (it is no longer the active tab, or Claude can't
+    /// take it).
+    var sendToClaude: (String, UUID) -> Bool = { _, _ in false }
 }
 
 struct ProjectDrawerView: View {
@@ -251,11 +257,42 @@ private struct ChangesContent: View {
     let actions: ProjectDrawerActions
 
     var body: some View {
-        VSplitView {
-            ChangeListPane(model: model, actions: actions)
-                .frame(minHeight: 110, idealHeight: 220)
-            DiffPaneContainer(model: model, actions: actions)
-                .frame(minHeight: 140)
+        VStack(spacing: 0) {
+            VSplitView {
+                ChangeListPane(model: model, actions: actions)
+                    .frame(minHeight: 110, idealHeight: 220)
+                DiffPaneContainer(model: model, actions: actions)
+                    .frame(minHeight: 140)
+            }
+            ReviewBarContainer(model: model, actions: actions)
+        }
+    }
+}
+
+/// The send bar, its own view: comments come and go without redrawing the
+/// list and the diff above.
+private struct ReviewBarContainer: View {
+    let model: ProjectDrawerModel
+    let actions: ProjectDrawerActions
+    var body: some View {
+        if let snapshot = model.changes {
+            let root = snapshot.root
+            // Files no longer in the list (committed, reverted, renamed):
+            // their comments (and a comment being written on one) are still
+            // counted and sent, so they show here.
+            let changed = Set(snapshot.changes.map(\.path))
+            let draft = model.review.draft.flatMap { $0.root == root && !changed.contains($0.path) ? $0 : nil }
+            let orphans = model.review.comments(in: root).filter { !changed.contains($0.path) && $0.id != draft?.editing }
+            if !orphans.isEmpty || draft != nil {
+                Divider().overlay(AppTheme.Colors.panelBorderStrong)
+                OutdatedCommentsView(comments: orphans, editor: draft?.id, review: model.review, root: root,
+                                     title: "On files that are no longer changed", showsPath: true, maxHeight: 110)
+            }
+            if !model.review.comments(in: root).isEmpty {
+                DiffReviewBar(review: model.review, root: root, directory: model.directory,
+                              refresh: { [model] in await model.reanchorComments() },
+                              target: actions.claudeTab, send: actions.sendToClaude)
+            }
         }
     }
 }
@@ -264,7 +301,8 @@ private struct DiffPaneContainer: View {
     let model: ProjectDrawerModel
     let actions: ProjectDrawerActions
     var body: some View {
-        DiffPane(change: model.selectedChange, root: model.changes?.root, diff: model.diff, colours: model.diffColours, actions: actions)
+        DiffPane(change: model.selectedChange, root: model.changes?.root, diff: model.diff, colours: model.diffColours,
+                 review: model.review, actions: actions)
     }
 }
 
@@ -281,6 +319,7 @@ private struct ChangeListPane: View {
         } else if !model.changesLoaded {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let snapshot = model.changes {
+            let commentCounts = model.review.counts(in: snapshot.root)
             if snapshot.changes.isEmpty {
                 DrawerEmpty(icon: "checkmark.circle", message: "No changes. The working tree matches the last commit.")
             } else {
@@ -302,6 +341,7 @@ private struct ChangeListPane: View {
                             case .file(let change, let depth):
                                 ChangeRow(change: change, depth: depth, root: snapshot.root,
                                           isSelected: model.selectedChange?.path == change.path,
+                                          commentCount: commentCounts[change.path] ?? 0,
                                           onTap: { model.selectChange(change) }, actions: actions)
                             }
                         }
@@ -360,6 +400,7 @@ private struct ChangeRow: View {
     var depth = 0
     let root: String
     let isSelected: Bool
+    var commentCount = 0
     let onTap: () -> Void
     let actions: ProjectDrawerActions
     @State private var isHovering = false
@@ -386,6 +427,18 @@ private struct ChangeRow: View {
                         .help("Renamed from \(old)")
                 }
                 Spacer(minLength: 4)
+                if commentCount > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "text.bubble.fill").font(.system(size: 9))
+                        Text("\(commentCount)").font(.system(size: 11, weight: .semibold))
+                    }
+                    // White on the selected (accent-coloured) row, where blue would sink.
+                    .foregroundStyle(isSelected ? Color.white : AppTheme.Colors.statusBlue)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background((isSelected ? Color.white : AppTheme.Colors.statusBlue).opacity(0.15), in: Capsule())
+                    .help("\(commentCount) review comment\(commentCount == 1 ? "" : "s")")
+                }
                 DiffCounts(additions: change.additions, deletions: change.deletions, isBinary: change.isBinary)
             }
             .padding(.leading, CGFloat(depth) * 14 + 4)
@@ -427,6 +480,7 @@ private struct DiffPane: View {
     let root: String?
     let diff: DiffDocument?
     let colours: [Int: [SyntaxRun]]?
+    let review: DiffReviewStore
     let actions: ProjectDrawerActions
 
     var body: some View {
@@ -435,13 +489,17 @@ private struct DiffPane: View {
                 let path = (root as NSString).appendingPathComponent(change.path)
                 PaneHeader(title: change.path, subtitle: change.kind.letter, path: path, actions: actions, isDeleted: change.kind == .deleted)
                 if let diff {
-                    if diff.isBinary {
-                        DrawerEmpty(icon: "doc", message: "Binary file changed.")
-                    } else if diff.lines.isEmpty {
-                        DrawerEmpty(icon: "equal", message: change.oldPath.map { "Renamed from \($0). The content didn't change." }
-                                    ?? "No changes to the text (only the file's mode, or an empty file).")
+                    if diff.isBinary || diff.lines.isEmpty {
+                        // No lines to hang comments on: every one of the file is outdated.
+                        FileOutdatedComments(review: review, root: root, path: change.path)
+                        if diff.isBinary {
+                            DrawerEmpty(icon: "doc", message: "Binary file changed.")
+                        } else {
+                            DrawerEmpty(icon: "equal", message: change.oldPath.map { "Renamed from \($0). The content didn't change." }
+                                        ?? "No changes to the text (only the file's mode, or an empty file).")
+                        }
                     } else {
-                        DiffLines(document: diff, colours: colours)
+                        DiffLines(document: diff, colours: colours, path: change.path, root: root, review: review)
                     }
                 } else {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -454,11 +512,52 @@ private struct DiffPane: View {
     }
 }
 
+/// The comments of a file whose diff has no lines (binary, mode only).
+private struct FileOutdatedComments: View {
+    let review: DiffReviewStore
+    let root: String
+    let path: String
+
+    var body: some View {
+        let draft = review.draft.flatMap { $0.root == root && $0.path == path ? $0 : nil }
+        let comments = review.comments(in: root, path: path).filter { $0.id != draft?.editing }
+        if !comments.isEmpty || draft != nil {
+            OutdatedCommentsView(comments: comments, editor: draft?.id, review: review, root: root)
+            Divider().overlay(AppTheme.Colors.panelBorderStrong)
+        }
+    }
+}
+
 private struct DiffLines: View {
     let document: DiffDocument
     var colours: [Int: [SyntaxRun]]?
+    let path: String
+    let root: String
+    let review: DiffReviewStore
 
     var body: some View {
+        let placed = DiffReviewAnchor.place(review.comments(in: root, path: path), in: document)
+        let draft = review.draft.flatMap { $0.root == root && $0.path == path ? $0 : nil }
+        let draftLine = draft.flatMap { DiffReviewAnchor.lineIndex(of: $0.anchor, in: document) }
+        // The comment being edited shows as the editor, not as its card.
+        let shown = { (list: [DiffReviewComment]) in list.filter { $0.id != draft?.editing } }
+        let outdated = shown(placed.outdated)
+        let outdatedEditor = draft != nil && draftLine == nil
+        VStack(spacing: 0) {
+            if !outdated.isEmpty || outdatedEditor {
+                OutdatedCommentsView(comments: outdated, editor: outdatedEditor ? draft?.id : nil, review: review, root: root)
+                Divider().overlay(AppTheme.Colors.panelBorderStrong)
+            }
+            code(blocks: Set(placed.byLine.keys).union(draftLine.map { [$0] } ?? []).reduce(into: [:]) { blocks, line in
+                let comments = shown(placed.byLine[line] ?? [])
+                guard !comments.isEmpty || line == draftLine else { return }
+                blocks[line] = AnyView(DiffLineCommentsView(comments: comments, editor: line == draftLine ? draft?.id : nil,
+                                                            review: review, root: root))
+            })
+        }
+    }
+
+    private func code(blocks: [Int: AnyView]) -> some View {
         let numbers = document.lines.compactMap { $0.newNumber ?? $0.oldNumber }.max() ?? 1
         let width = CGFloat(String(numbers).count) * 7.5 + 10
         var shown = document.lines.map { line in
@@ -472,11 +571,16 @@ private struct DiffLines: View {
         if document.isTruncated {
             shown.append(CodeTextLine(text: "The diff is longer than \(UnifiedDiffParser.maxLines) lines; the rest isn't shown.", kind: .note))
         }
+        let commentable = shown.indices.map { $0 < document.lines.count && DiffReviewComment.anchor(of: document.lines[$0]) != nil }
         return CodeTextView(lines: shown, columns: [
             CodeGutterColumn(width: width),
             CodeGutterColumn(width: width),
             CodeGutterColumn(width: 18, alignment: .center, colouredByKind: true)
-        ])
+        ], comments: CodeLineComments(commentable: commentable, onAdd: { [document, path, root, review] index in
+            guard document.lines.indices.contains(index) else { return }
+            review.startComment(root: root, path: path, line: document.lines[index],
+                                neighbours: DiffReviewAnchor.neighbours(index, in: document))
+        }, blocks: blocks))
     }
 
     private static func kind(_ kind: DiffLine.Kind) -> CodeTextLine.Kind {
